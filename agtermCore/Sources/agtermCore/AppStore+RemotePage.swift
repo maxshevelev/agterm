@@ -66,11 +66,15 @@ extension AppStore {
         let identity = pane.map { $0 == .right ? session.splitPaneIdentity : session.paneIdentity }
         if case .some(nil) = identity { return .paneMissing }
         guard presentsRemotely(session, paneIdentity: identity.flatMap { $0 }) else { return .local }
-        let recipient = options.forwardedTo ?? remoteRecipient(session, paneIdentity: identity.flatMap { $0 })
+        let needs = RemotePageNeeds(source: source, log: overlay.textLog != nil, accepts: overlay.acceptFiles)
+        if let clicker = options.forwardedTo, !hub.takes(.page(needs), owner: clicker) { return .unsupported }
+        let recipient = options.forwardedTo ?? remoteRecipient(session, paneIdentity: identity.flatMap { $0 }, for: .page(needs))
         if recipient == nil, !headless { return .local }
-        let shows = recipient.map { presenterShows(source, log: overlay.textLog != nil, owner: $0) } ?? false
+        let shows = recipient.map { presenterShows(needs, owner: $0) } ?? false
         if case .forwarded = source, recipient != nil, !shows { return .loopback }
-        if !shows, !headless { return .unsupported }
+        // a headless origin holds a page for a viewer to come, but a click belongs to the viewer that sent it, and a held
+        // slot with no owner never expires
+        if !shows, !headless || options.forwarded { return .unsupported }
         let token = UUID().uuidString
         let size = pane == nil ? options.sizePercent.map { min(100, max(1, $0)) } : nil
         let points = size == nil ? OverlayPointSize() : options.points
@@ -117,17 +121,19 @@ extension AppStore {
                          chromeless: overlay.chromeless, javascript: overlay.javascript, navigation: overlay.navigation,
                          browse: overlay.browse, persistent: overlay.persistent, backgroundColor: backgroundColor,
                          pane: pane.map { .identity($0) }, sizePercent: sizePercent, points: points, follow: follow,
-                         markdownLinks: overlay.markdownLinks, textLog: overlay.textLog)
+                         markdownLinks: overlay.markdownLinks, textLog: overlay.textLog, acceptFiles: overlay.acceptFiles)
     }
 
     /// presenterShows is whether viewer `owner` speaks the page frames and, for a content page, its sources; a log page
-    /// also needs live text pages, which an older viewer would show as a static page.
-    func presenterShows(_ source: PresentationPageSource, log: Bool, owner: Int) -> Bool {
+    /// also needs live text pages, which an older viewer would show as a static page, and an accepting page `page.accept`.
+    func presenterShows(_ needs: RemotePageNeeds, owner: Int) -> Bool {
         guard let hub = presentationHub, PresentationHub.pageKinds.allSatisfy({ hub.supports($0, owner: owner) }) else { return false }
-        if log, !hub.supports(PresentationHub.pageTextKind, owner: owner) { return false }
-        if source.isContent, !hub.supports(PresentationHub.pageContentKind, owner: owner) { return false }
-        if case .document = source { return hub.supports(PresentationHub.pageDocumentKind, owner: owner) }
-        if case .forwarded = source { return hub.supports(PresentationHub.pageForwardKind, owner: owner) }
+        if needs.log, !hub.supports(PresentationHub.pageTextKind, owner: owner) { return false }
+        if needs.accepts, !hub.supports(PresentationHub.pageAcceptKind, owner: owner) { return false }
+        if needs.source?.isContent == true, !hub.supports(PresentationHub.pageContentKind, owner: owner) { return false }
+        if case .document? = needs.source { return hub.supports(PresentationHub.pageDocumentKind, owner: owner) }
+        if case .pdf? = needs.source { return hub.supports(PresentationHub.pagePdfKind, owner: owner) }
+        if case .forwarded? = needs.source { return hub.supports(PresentationHub.pageForwardKind, owner: owner) }
         return true
     }
 
@@ -155,8 +161,9 @@ extension AppStore {
     @discardableResult
     func offerPendingPage(_ slot: RemoteOverlaySlot, in session: Session, now: Date) -> Bool {
         guard slot.owner == nil, var request = slot.page?.request,
-              let owner = pendingRecipient(session, paneIdentity: request.pane?.identity), mayHandOver(slot.job, to: owner),
-              presenterShows(request.source, log: request.textLog != nil, owner: owner) else { return false }
+              let owner = pendingRecipient(session, paneIdentity: request.pane?.identity, for: .page(request.needs)),
+              mayHandOver(slot.job, to: owner), presenterShows(request.needs, owner: owner)
+        else { return false }
         let merged = reoffer(&request, from: slot, token: UUID().uuidString, owner: owner)
         let hidden = slot.page?.effectiveHidden == true
         session.remoteOverlays.update(job: slot.job) { $0.owner = owner }
@@ -308,11 +315,12 @@ extension AppStore {
         pageRecipient(session, pane: pane) != nil
     }
 
-    /// pageRecipient is the token of the viewer a page in `pane`'s slot goes to, nil when it opens on this Mac.
-    public func pageRecipient(_ session: Session, pane: OverlayPane?) -> Int? {
+    /// pageRecipient is the token of the viewer a page in `pane`'s slot goes to, nil when it opens on this Mac. `log` and
+    /// `accepts` are what that page needs.
+    public func pageRecipient(_ session: Session, pane: OverlayPane?, log: Bool = false, accepts: Bool = false) -> Int? {
         let identity = pane.map { $0 == .right ? session.splitPaneIdentity : session.paneIdentity }
         if case .some(nil) = identity { return nil }
-        return remoteRecipient(session, paneIdentity: identity.flatMap { $0 })
+        return remoteRecipient(session, paneIdentity: identity.flatMap { $0 }, for: .page(RemotePageNeeds(log: log, accepts: accepts)))
     }
 
     /// holdsHiddenClickedRemotePage says whether `pane`'s slot holds a clicked page the presenting Mac hides, the one
@@ -349,6 +357,7 @@ extension AppStore {
         case .markdown(let path): return .markdown(path: path)
         case .text(let path, let line): return .text(path: path, line: line)
         case .document(let path): return .document(path: path)
+        case .pdf(let path): return .pdf(path: path)
         case .replica, .unreadable: return nil
         }
     }

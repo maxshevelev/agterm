@@ -56,9 +56,11 @@ paths:
   `muteOpacity` maps 0/5/10 to 0/0.4/0.8. `sidebarShiftAmount` maps the endpoints to signed +/-0.30;
   below 5 uses white, above 5 black, behind the transparent sidebar only, never the title strip/text.
 - `ghosttyConfigLines()` emits raw `key = value` with no quoting, including spaced names such as
-  `3024 Night`. It always owns and emits `mouse-scroll-multiplier` (nil = 3 for wheel and trackpad) and
-  `right-click-action` (nil/on = paste, off = ignore), overriding earlier config layers. Their Settings
-  controls map defaults back to nil; right-click changes reload surfaces.
+  `3024 Night`. It always owns and emits `mouse-scroll-multiplier` (nil = 3 for wheel and trackpad),
+  `right-click-action` (nil/on = paste, off = ignore) and `background-blur = 0`, overriding earlier config
+  layers. The first two Settings controls map defaults back to nil; right-click changes reload surfaces.
+  The blur pin has no control: the window draws its own blur, and a `macos-glass-*` value zeroes every
+  surface's background alpha even at full opacity, hiding a session's background color.
   The settings conf loads last among the top-level config sources, but `ghostty_config_load_recursive_files`
   expands `config-file` includes AFTER it, so an included value for a SCALAR key replaces what Settings
   wrote — `cursor-style`, `font-size`, `right-click-action` and the rest.
@@ -103,18 +105,22 @@ paths:
   contract, so freeing it risks a crash and the rare leak is accepted.
 - `.agtermAppearanceChanged` is required because terminal color is not observable; it updates
   `terminalColor`, quick-terminal backing, title/window appearance, and non-observable chrome mirrors.
-- Settings is a 540x710 six-tab SwiftUI scene with explicit selection defaulting General, preventing
+- Settings is a 540x750 six-tab SwiftUI scene with explicit selection defaulting General, preventing
   `com_apple_SwiftUI_Settings_selectedTabIndex` persistence. General holds Mouse and Sessions; the
   global-Ghostty-config toggle and its hint close Sessions, since a third section made the tab scroll.
-  Appearance holds Terminal and Window. Interface groups `InterfaceElement`s two per row, with the
-  Session info picker (`sessionInfoDisplay`, owned by [[sidebar]]) and the Multiple Windows toggle sharing the
-  Sidebar section's last row, since the grid's eight toggles leave no half-cell, plus the quick terminal's panel size,
-  which sits there rather than under Appearance's Window because the panel belongs to no window.
+  Appearance holds Terminal and Window. Interface groups `InterfaceElement`s two per row, the Multiple Windows
+  toggle filling the half-cell the Sidebar section's odd element count leaves, so an even count needs a new home
+  for it; the Session info picker (`sessionInfoDisplay`, owned by [[sidebar]]) takes the section's last row, plus the
+  quick terminal's panel size, which sits there rather than under Appearance's Window because the panel belongs
+  to no window.
   Notifications holds banner/badge/badge reset/attention/bounce/sound. Agent Status holds colors/shapes, sound,
   status reset, Navigation (attention-includes-active, attention-across-windows, auto-follow), and Reset,
   and must not scroll:
-  `testAttentionIncludesActiveTogglePersists` requires Reset not to move when scrolled. Key Mapping holds the keyboard layout lock,
+  `testAttentionIncludesActiveTogglePersists` requires Reset not to move when scrolled. Key Mapping holds the keyboard layout and its mode,
   config directory, diagnostics, and Reload.
+- Every Settings label carries a one-line `.help` on its label `Text`, never on the control: a Toggle or
+  Picker takes the trailing-label form, a slider or stepper row its own `Text`, an `InterfaceElement` its
+  `help`. A button whose caption is the action gets none. A new control adds its label's help.
 - Every change that adds or moves a Settings control checks that its tab does not scroll: scroll the
   tab's last control and require it not to move, as `assertGeneralTabFits` does, and look at the tab.
   To capture it, have the XCUITest write `window.screenshot().pngRepresentation` to
@@ -142,9 +148,10 @@ paths:
   never a mini-manual.
 - **Window translucency is one AppKit layer.** Below opacity 1, make the window non-opaque, set terminal
   color with alpha, hide `NSTitlebarBackgroundView`, and call dynamically resolved
-  `CGSSetWindowBackgroundBlurRadius`; absence is a no-op. `ghosttyConfigLines()` pins renderer opacity and
-  blur to 0. At opacity 1, restore opaque rendering. Reduce Transparency temporarily forces opaque,
-  unblurred windows/panels without changing saved settings or config.
+  `CGSSetWindowBackgroundBlurRadius`; absence is a no-op. `ghosttyConfigLines()` pins renderer opacity to
+  0, and renderer blur to 0 at every opacity. At opacity 1, restore opaque rendering.
+  Reduce Transparency temporarily forces opaque, unblurred windows/panels without changing saved settings
+  or config.
 - `ignoreReduceTransparency` (default off) exempts the WINDOW from that rule, never palettes or the switcher,
   whose system material the user never chose. `AppSettings.windowReducesTransparency` is the one rule:
   `WindowAppearance.sync` gets it resolved through `Chrome`, and the mute wash and Settings hint call it too.
@@ -279,7 +286,8 @@ paths:
   `sessionContext`, `recentSessions`, `scratch`, `split`, `dashboard`, `quickTerminal`, `customCommands`,
   `overlayToggle`, `updates`;
   sidebar cases are `newWorkspace`, `newSession`, `flaggedView`, `focusFilter`, and row-level
-  `workspaceAddSession`, `workspaceIcons`, `sessionIcons` and `workspaceChevrons` ([[sidebar]] owns its layout).
+  `workspaceAddSession`, `workspaceIcons`, `sessionIcons`, `workspaceChevrons` ([[sidebar]] owns its layout) and
+  `sessionProgress`, which hides only the row's progress bar ([[control-api]] Progress).
   The two icon toggles show the glyph their rows
   draw, so they share it with `focusFilter` and `quickTerminal`.
   A `hiddenByDefault` case (`workspaceName`, `customCommands` and `overlayToggle`) is governed by
@@ -288,6 +296,8 @@ paths:
   `updates` is the one state-shown control (CLAUDE.md): its button sits at the far right outside the group counts and
   shows only while `UpdateFlow.showsIcon` holds, a scheduled find Sparkle left to it; hiding the element hides the
   button and leaves Sparkle silent until Check for Updates, `update check` or a later launch's check.
+  `Info.plist` sets `SUAllowsAutomaticUpdates` false: Sparkle's silent download bypasses its user driver on the find,
+  so the button stays hidden while the staged update waits for a quit or Sparkle's week-long impatient re-offer.
   `workspaceName` leads the identity as `workspace — session — window`, looked up from the ACTIVE SESSION
   (`workspace(forSession:)`, never `currentWorkspaceID`, which an empty workspace can hold while the old
   session stays selected). `TitlebarComposition` caps it at `workspaceNameLimit` characters with an
@@ -313,7 +323,7 @@ paths:
   `effectiveFlaggedViewLayout` and mirrored to `GhosttyApp.flaggedViewLayout`. App-wide, never per window.
   Every sidebar Coordinator picks it up on `.agtermAppearanceChanged`, and only one showing the flagged view
   rebuilds. The picker sits at the bottom of the General tab's Sessions section: the Interface tab is full at
-  540x710, and one more row pushes the quick-terminal Size off the bottom. A grouped Form scrolls, so an
+  540x750, and one more row pushes the quick-terminal Size off the bottom. A grouped Form scrolls, so an
   overflowing tab still reports every control hittable, and its last text can sit inside the window while
   the section's bottom inset does not; `assertGeneralTabFits` in `SettingsUITests` scrolls the tab and
   requires the closing hint not to move.
@@ -326,7 +336,7 @@ paths:
 - `terminalInputSource` is a macOS input source id, nil = off. `InputSourceLock` in `agtermCore` decides and
   `TerminalInputSource` is the only caller of Text Input Source selection: it selects the id while agterm
   is active and any of its windows is key, whatever holds first responder there (terminals, pages, palettes,
-  ask dialogs, rename fields, Settings, alerts), reselects on every source-change notification, and
+  ask dialogs, rename fields, Settings, alerts), in `lock` reselects on every source-change notification, and
   restores the earlier source otherwise and in `applicationWillTerminate`.
   One app-wide rule, because a responder-scoped lock released in some text fields and not others.
   Key window alone is not enough: a long-running instance was measured enforcing over other apps with
@@ -335,9 +345,15 @@ paths:
   alongside key-window ones. The source-change notification reaches agterm while it is inactive and another
   app is frontmost (measured), so the observer needs no suspension override.
   Selection is system-wide and macOS restores nothing itself (measured with the per-document input source
-  option off), so a crash leaves the id selected; never persist the baseline to restore at the next
+  option off), so a crash leaves the current source selected; never persist the baseline to restore at the next
   launch, which would overwrite a later choice made elsewhere.
-  Deliberate control exemption, like `newSessionPlacement`: no command sets or reads it.
+  `inputSourceMode` is a raw `InputSourceMode`, nil = `lock`, set on `InputSourceLock.mode` with the id.
+  `switchOnFocus` selects the id on entry and when the configured id changes (`engagedTarget`), leaves
+  manual switches alone, and restores the earlier source when agterm loses the keyboard, as `lock` does.
+  A refused selection keeps that span in switch mode, since the earlier source is still owed,
+  and drops it in lock mode, which retries from the current source.
+  Its `Mode` picker sits under the layout picker and is disabled while the layout is Off.
+  Deliberate control exemption, like `newSessionPlacement`: no command sets or reads either.
 - `linkOpenMode` is raw `LinkOpenMode`, nil = `browser`, read through `effectiveLinkOpenMode` at each link
   click; nothing renders from it. Its picker sits in the General tab's Mouse section, and
   `testLinkOpenModePickerPersists` runs the same fit check. The control catalog carries it as

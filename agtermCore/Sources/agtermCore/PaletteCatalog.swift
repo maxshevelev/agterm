@@ -154,8 +154,8 @@ public enum PaletteCommand: String, CaseIterable, Sendable {
     case toggleSidebar, toggleFlag, focusWorkspace
     case find, quickTerminal, dashboard, toggleFullscreen
     case increaseFontSize, decreaseFontSize, resetFontSize, selectTheme
-    case attachRemote, openRemoteWindow, detachedSessions, newRemoteSession
-    case editKeymap, reloadKeymap, editHooks, reloadHooks, editGhosttyConfig, reloadConfig
+    case attachRemote, attachRemoteAttention, openRemoteWindow, detachedSessions, newRemoteSession
+    case editKeymap, reloadKeymap, editHooks, reloadHooks, editGhosttyConfig, reloadConfig, editRemotes
     case deleteWorkspace, toggleFlaggedView, clearFlagged, editFlaggedSessions, clearFocus, editFocusedWorkspaces
     case addWorkspaceToFocus, toggleWorkspaceFilter
     case expandWorkspaces, collapseWorkspaces, toggleWorkspaceCollapse, focusLeftPane, focusRightPane
@@ -178,6 +178,9 @@ public enum PaletteCommand: String, CaseIterable, Sendable {
         case .previousAttentionSession, .nextAttentionSession:
             return context.hasActiveSession || context.attentionNavigationAcrossWindows
         case .newCompanion, .duplicateCompanion:
+            return context.hasActiveSession
+        case .editKeymap, .editHooks, .editGhosttyConfig, .editRemotes:
+            // the editor opens as an overlay over the active session, so a window with none has nowhere to show it
             return context.hasActiveSession
         case .convertCompanion:
             // a remote row is converted where it runs: by its server or by the host it was attached from
@@ -202,7 +205,7 @@ public enum PaletteCommand: String, CaseIterable, Sendable {
         case .previousWindow, .nextWindow:
             // same rule one level up: a single open window has nowhere to step to
             return context.canStepWindows
-        case .attachRemote, .newRemoteSession:
+        case .attachRemote, .attachRemoteAttention, .newRemoteSession:
             return context.hasRemotes && context.hasCurrentWorkspace
         case .openRemoteWindow:
             return context.hasRemotes
@@ -220,12 +223,13 @@ public enum PaletteCommand: String, CaseIterable, Sendable {
     ]
 
     /// localOnly make a shell or a row on this Mac, which a remote window shows only from its server.
-    private static let localOnly: Set<PaletteCommand> = [.openDirectory, .attachRemote, .reopenRecent, .newRemoteSession]
+    private static let localOnly: Set<PaletteCommand> = [.openDirectory, .attachRemote, .attachRemoteAttention, .reopenRecent, .newRemoteSession]
 
     // terminal zoom stays: it exits a zoom of another session's terminal, and entering one over a page finds none
     private static let terminalOnly: Set<PaletteCommand> = [
         .toggleSplit, .toggleHorizontalSplit, .closeSplit, .swapPanes, .toggleScratch, .find,
         .focusLeftPane, .focusRightPane, .duplicateCompanion,
+        .editKeymap, .editHooks, .editGhosttyConfig, .editRemotes,
     ]
 
     /// Whether a cover blocks the command. Most menu items mirror the whole cover; the font sizes, both
@@ -337,6 +341,7 @@ public enum PaletteCommand: String, CaseIterable, Sendable {
         case .resetFontSize: return "Actual Font Size"
         case .selectTheme: return "Select Theme…"
         case .attachRemote: return "Attach Remote…"
+        case .attachRemoteAttention: return "Attach Remote Attention…"
         case .openRemoteWindow: return "Open Remote Window…"
         case .detachedSessions: return "Detached Sessions…"
         case .newRemoteSession: return "New Remote Session…"
@@ -346,6 +351,7 @@ public enum PaletteCommand: String, CaseIterable, Sendable {
         case .reloadHooks: return "Reload Hooks"
         case .editGhosttyConfig: return "Edit ghostty.conf"
         case .reloadConfig: return "Reload Config"
+        case .editRemotes: return "Edit Remotes"
         case .deleteWorkspace: return "Delete Workspace"
         case .toggleFlaggedView: return context.sidebarShowsFlaggedOnly ? "Show All Sessions" : "Show Flagged Sessions"
         case .clearFlagged: return "Clear Flagged"
@@ -412,12 +418,13 @@ public enum PaletteCommand: String, CaseIterable, Sendable {
         case .focusLeftPane: return .focusLeftPane
         case .focusRightPane: return .focusRightPane
         case .attachRemote: return .attachRemote
+        case .attachRemoteAttention: return .attachRemoteAttention
         case .openRemoteWindow: return .openRemoteWindow
         case .detachedSessions: return .detachedSessions
         case .newRemoteSession: return .newRemoteSession
         case .editFlaggedSessions: return .editFlaggedSessions
         case .editFocusedWorkspaces: return .editFocusedWorkspaces
-        case .editKeymap, .reloadKeymap, .editHooks, .reloadHooks, .editGhosttyConfig, .reloadConfig,
+        case .editKeymap, .reloadKeymap, .editHooks, .reloadHooks, .editGhosttyConfig, .reloadConfig, .editRemotes,
              .clearFlagged, .clearFocus, .addWorkspaceToFocus, .expandWorkspaces, .collapseWorkspaces,
              .closeSplit, .swapPanes:
             return nil

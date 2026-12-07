@@ -48,6 +48,9 @@ extension ControlServer: ControlActions {
                 return openHtmlOverlay(in: store, sessionID: id, page: .markdown(path: path), options: options.with(markdownLinks: links))
             }
             if let path = options.page?.textPath, let refusal = textFileRefusal(path, log: options.textLog) { return refusal }
+            if let path = options.page?.pdfPath, case .failure(let failure) = PdfPage.check(path: path) {
+                return ControlResponse(ok: false, error: "session.overlay.open: \(failure)")
+            }
             if let page = options.page {
                 return openHtmlOverlay(in: store, sessionID: id, page: page, options: options)
             }
@@ -82,9 +85,10 @@ extension ControlServer: ControlActions {
     func openHtmlOverlay(in store: AppStore, sessionID id: UUID, page: HtmlSource,
                          options: ControlSessionOverlayOpenOptions) -> ControlResponse {
         let alreadyOpen = options.pane == nil ? "overlay already open" : PaneOverlayError.alreadyOpen
-        if let refusal = textLogRefusal(in: store, sessionID: id, options: options) { return refusal }
+        if let refusal = textLogRefusal(in: store, sessionID: id, options: options)
+            ?? acceptFilesRefusal(in: store, sessionID: id, options: options) { return refusal }
         let overlay = HtmlOverlay(source: page, navigation: options.navigation, javascript: options.javascript,
-                                  chromeless: options.chromeless, persistent: options.persistent, browse: options.browse,
+                                  acceptFiles: options.acceptFiles, chromeless: options.chromeless, persistent: options.persistent, browse: options.browse,
                                   clicked: options.clicked, textLog: options.textLog, markdownLinks: options.markdownLinks,
                                   imagePixels: options.imagePixels)
         switch store.openRemotePage(id, overlay: overlay, options: options) {

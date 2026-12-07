@@ -440,6 +440,35 @@ struct KeymapTests {
         #expect(keymap.commands[0].command == "echo 'a\"b'")
     }
 
+    @Test func hashAfterEscapedQuoteInsideDoubleQuotesIsKept() {
+        let (keymap, diagnostics) = parseKeymap(#"command "Commit" cmd+shift+c git commit -m "Fix \"Open #42\"""#)
+        #expect(diagnostics.isEmpty)
+        #expect(keymap.commands.count == 1)
+        #expect(keymap.commands[0].command == #"git commit -m "Fix \"Open #42\"""#)
+    }
+
+    @Test func backslashInsideACommandNameStaysLiteral() {
+        let (keymap, diagnostics) = parseKeymap(#"command "Insert \" echo "Fix #42""#)
+        #expect(diagnostics.isEmpty)
+        #expect(keymap.commands.first?.name == #"Insert \"#)
+        #expect(keymap.commands.first?.command == #"echo "Fix #42""#)
+    }
+
+    @Test func backslashEscapesFollowTheShellRules() {
+        let cases: [(line: String, command: String)] = [
+            (#"command "X" cmd+shift+x echo "a\"b" # c"#, #"echo "a\"b""#),
+            (#"command "X" cmd+shift+x echo "a\\" # c"#, #"echo "a\\""#),
+            (#"command "X" cmd+shift+x echo 'a\' # c"#, #"echo 'a\'"#),
+            (#"command "X" cmd+shift+x echo don\'t # c"#, #"echo don\'t"#),
+            (#"command "X" cmd+shift+x echo ticket\ #42 # note"#, #"echo ticket\ #42"#),
+        ]
+        for item in cases {
+            let (keymap, diagnostics) = parseKeymap(item.line)
+            #expect(diagnostics.isEmpty, "\(item.line)")
+            #expect(keymap.commands.first?.command == item.command, "\(item.line)")
+        }
+    }
+
     @Test func parseUnknownVerbDiagnostic() {
         let (keymap, diagnostics) = parseKeymap("bind cmd+d toggle_split")
         #expect(keymap.builtinOverrides.isEmpty)
@@ -1370,6 +1399,39 @@ struct KeymapTests {
         command "Old binding" cmd+shift+r echo ok
         """)
         #expect(keymap.equivalent(for: .attachRemote) == Chord(mods: [.command, .shift], key: "r"))
+        #expect(keymap.commands.first?.shortcut == "")
+    }
+
+    @Test func attachRemoteAttentionShipsOnCmdOptShiftRAndCanBeRemapped() {
+        let attentionChord = Chord(mods: [.command, .option, .shift], key: "r")
+        #expect(parseKeymap("").keymap.equivalent(for: .attachRemoteAttention) == attentionChord)
+
+        let (keymap, diagnostics) = parseKeymap("map ctrl+shift+y attach_remote_attention")
+        #expect(diagnostics.isEmpty)
+        #expect(keymap.equivalent(for: .attachRemoteAttention) == Chord(mods: [.control, .shift], key: "y"))
+    }
+
+    @Test func existingCmdOptShiftRBuiltinBindingIsNotBrokenByAttachRemoteAttentionDefault() {
+        let (keymap, diagnostics) = parseKeymap("map cmd+opt+shift+r toggle_workspace_filter")
+        #expect(diagnostics.isEmpty)
+        #expect(keymap.equivalent(for: .toggleWorkspaceFilter) == Chord(mods: [.command, .option, .shift], key: "r"))
+        #expect(keymap.equivalent(for: .attachRemoteAttention) == nil)
+        #expect(keymap.builtinUnbound.contains(.attachRemoteAttention))
+    }
+
+    @Test func existingCmdOptShiftRCustomCommandIsNotBrokenByAttachRemoteAttentionDefault() {
+        let (keymap, diagnostics) = parseKeymap("command \"Old binding\" cmd+opt+shift+r echo ok")
+        #expect(diagnostics.isEmpty)
+        #expect(keymap.commands.first?.shortcut == "cmd+opt+shift+r")
+        #expect(keymap.equivalent(for: .attachRemoteAttention) == nil)
+    }
+
+    @Test func anExplicitAttachRemoteAttentionMapKeepsTheChordOverAnOldCommandOnIt() {
+        let (keymap, _) = parseKeymap("""
+        map cmd+opt+shift+r attach_remote_attention
+        command "Old binding" cmd+opt+shift+r echo ok
+        """)
+        #expect(keymap.equivalent(for: .attachRemoteAttention) == Chord(mods: [.command, .option, .shift], key: "r"))
         #expect(keymap.commands.first?.shortcut == "")
     }
 

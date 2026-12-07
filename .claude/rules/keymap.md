@@ -42,7 +42,9 @@ paths:
   or placement without `--error-hud` diagnose and skip the command. Defaults: false, center, no pane.
   `CustomCommand` Codable and `ControlKeymapCommand` read-back carry all four fields.
   Empty shell text is invalid. Both verbs split on spaces/tabs. Blank lines and comments are skipped;
-  inline `#` starts a comment only after whitespace and outside double quotes. Each bad line yields
+  inline `#` starts a comment only after unescaped whitespace and outside single and double quotes;
+  outside single quotes a backslash escapes the next character, except in a `command` line's quoted name,
+  which stays literal as `parseCommandLine` reads it. Each bad line yields
   `KeymapDiagnostic{line,message}` without stopping later lines. `{AGT_X}` text remains verbatim.
 - `open <selectors> [failure options] <shell...>` is the fourth verb (`FileOpener.swift`): `*.ext` and exact
   basenames, comma-separated, last-wins per selector with the earlier line diagnosed; a basename beats an
@@ -51,7 +53,7 @@ paths:
   `keymap.list` carries it as `openers`, omitted when none.
 - `LinkPolicy.openerFile(for:source:intent:)` is the local gate for an `open` rule: a `.detected` source (ghostty's
   UNKNOWN kind during a real mouse release), `.normal` intent (the browser and reveal intents keep their routes,
-  whatever chord produced them), an image, markdown, text or document route, and a regular file by
+  whatever chord produced them), an image, markdown, text, document or pdf route, and a regular file by
   `BoundedFile.check`. An OSC 8 target the program chose and a non-regular file keep the built-in route.
   `CustomCommandRunner.runOpener` names the clicked pane by exact slot membership, since a closed split's
   retained view keeps its session pointer. A remote pane's click takes the snapshot path in [[control-api]].
@@ -290,8 +292,9 @@ paths:
   `scroll_to_selection` and ⇧⌘J `write_screen_file:paste`.
 - New shipped defaults must not break a valid existing keymap. `parseKeymap` vacates the new horizontal
   split default when an old file explicitly uses `cmd+shift+d`, and vacates Dashboard's new default when
-  an old file explicitly uses `cmd+shift+g`, `attach_remote`'s when one uses `cmd+shift+r`, and
-  `toggle_overlay`'s when one uses `cmd+shift+j`.
+  an old file explicitly uses `cmd+shift+g`, `attach_remote`'s when one uses `cmd+shift+r`,
+  `toggle_overlay`'s when one uses `cmd+shift+j`,
+  and `attach_remote_attention`'s when one uses `cmd+opt+shift+r`.
   An explicit map for the new action opts into its new chord.
 - **`{AGT_X}` interpolation is intentionally raw and unquoted.** Selection, OSC title, OSC 7 pwd, and the
   session/workspace/window names and `--cwd` a caller supplies over control or the GUI can all inject

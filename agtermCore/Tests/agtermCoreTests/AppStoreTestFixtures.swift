@@ -97,10 +97,12 @@ final class SpySurface: PaneRoleMutableSurface {
     var promotedCount = 0
     var assignedRoles: [SwappablePaneRole] = []
     var paneToken: String
+    lazy var progressToken: String = paneToken.isEmpty ? "overlay-\(UUID().uuidString)" : paneToken
     var backedByZmx: Bool
     /// Defaults to a live terminal, the state a surface parked in a session slot reaches a beat later; the
     /// stranded-slot cases set it false.
     var isRealized = true
+    var childExitHeld = false
     init(paneToken: String = "", backedByZmx: Bool = false) {
         self.paneToken = paneToken
         self.backedByZmx = backedByZmx

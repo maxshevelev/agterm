@@ -94,6 +94,22 @@ public enum SessionInfoDisplay: String, Codable, Sendable, CaseIterable {
     }
 }
 
+/// How the keyboard layout lock treats a layout switch made while agterm has the keyboard: `lock` switches
+/// straight back, `switchOnFocus` leaves it until agterm loses the keyboard. Raw-stored, resolved by
+/// `effectiveInputSourceMode`.
+public enum InputSourceMode: String, Codable, Sendable, CaseIterable {
+    case lock
+    case switchOnFocus
+
+    /// displayName is the Settings picker's label for the value.
+    public var displayName: String {
+        switch self {
+        case .lock: "Lock"
+        case .switchOnFocus: "Switch on focus"
+        }
+    }
+}
+
 /// Where a clicked web link from terminal output opens: the system `browser`, or a session web overlay at
 /// full size (`overlay`), 95%, 75% or 50%. App-wide. Raw-stored, resolved by `effectiveLinkOpenMode`.
 public enum LinkOpenMode: String, Codable, Sendable, CaseIterable {
@@ -153,6 +169,7 @@ public enum InterfaceElement: String, Codable, Sendable, CaseIterable {
     case workspaceIcons
     case sessionIcons
     case workspaceChevrons
+    case sessionProgress
 
     /// Which chrome surface the element belongs to — the Settings tab groups the toggles by this.
     public enum Section: Sendable { case titleBar, sidebar }
@@ -161,7 +178,7 @@ public enum InterfaceElement: String, Codable, Sendable, CaseIterable {
     public var section: Section {
         switch self {
         case .newWorkspace, .newSession, .flaggedView, .focusFilter, .workspaceAddSession, .workspaceIcons, .sessionIcons,
-             .workspaceChevrons:
+             .workspaceChevrons, .sessionProgress:
             return .sidebar
         default: return .titleBar
         }
@@ -195,6 +212,36 @@ public enum InterfaceElement: String, Codable, Sendable, CaseIterable {
         case .sessionIcons: return "Session icons"
         case .workspaceIcons: return "Workspace icons"
         case .workspaceChevrons: return "Workspace chevrons"
+        case .sessionProgress: return "Session progress"
+        }
+    }
+
+    /// The hover help on the element's Settings label: what the element is and where it shows.
+    public var help: String {
+        switch self {
+        case .sidebarToggle: return "Title-bar button that shows and hides the sidebar"
+        case .workspaceName: return "The workspace's name before the session name in the title bar, cut to 24 characters"
+        case .sessionName: return "The active session's name in the title bar"
+        case .windowName: return "The window's own name in the title bar, once the window is renamed"
+        case .remoteHost: return "Cloud and host name in the title bar for a session served by another Mac or host"
+        case .sessionContext: return "The line a program sets with agtermctl session context, saying what the session is about"
+        case .recentSessions: return "Title-bar button listing the window's recently used sessions"
+        case .scratch: return "Title-bar button that shows and hides the session's scratch terminal"
+        case .split: return "Title-bar button that splits the session, and hides or shows its split"
+        case .overlayToggle: return "Title-bar button that hides and shows the session's overlays, dimmed while it has none"
+        case .dashboard: return "Title-bar button that opens the dashboard of recently used sessions"
+        case .quickTerminal: return "Title-bar button that opens the quick terminal"
+        case .customCommands: return "Title-bar button listing the custom commands from keymap.conf"
+        case .updates: return "Title-bar arrow that appears while a new version is waiting to install"
+        case .newWorkspace: return "Sidebar footer button that adds a workspace"
+        case .newSession: return "Sidebar footer button that adds a session"
+        case .flaggedView: return "Sidebar footer button that switches between all sessions and the flagged ones"
+        case .focusFilter: return "Sidebar footer button that limits the sidebar to the focused workspaces"
+        case .workspaceAddSession: return "The + on a workspace row on hover, which adds a session to that workspace"
+        case .workspaceIcons: return "The icon before a workspace's name. Hiding it also hides the focus mark"
+        case .sessionIcons: return "The icon before a session's name. Hiding it also hides the split, flag, remote and tint marks"
+        case .workspaceChevrons: return "The fold triangle on workspace rows. Hiding it moves every row left"
+        case .sessionProgress: return "A thin bar under a session's name while its program reports progress"
         }
     }
 
@@ -227,6 +274,7 @@ public enum InterfaceElement: String, Codable, Sendable, CaseIterable {
         case .sessionIcons: return "terminal"
         case .workspaceIcons: return "square.grid.2x2"
         case .workspaceChevrons: return "chevron.right"
+        case .sessionProgress: return "rectangle.bottomthird.inset.filled"
         }
     }
 
@@ -489,10 +537,12 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var sidebarDensity: String?
     /// Raw `LinkOpenMode`; nil = browser. Resolved by `effectiveLinkOpenMode`.
     public var linkOpenMode: String?
-    /// terminalInputSource is the keyboard input source id held while an agterm window has the keyboard;
+    /// terminalInputSource is the keyboard input source id selected while an agterm window has the keyboard;
     /// nil = off.
     /// `InputSourceLock` owns when it is selected and restored.
     public var terminalInputSource: String?
+    /// Raw `InputSourceMode`; nil = lock. Resolved by `effectiveInputSourceMode`.
+    public var inputSourceMode: String?
     /// htmlOverlayZoom is the page zoom every HTML overlay shows at, nil for actual size; read it through
     /// `effectiveHtmlOverlayZoom`.
     public var htmlOverlayZoom: Double?
@@ -529,7 +579,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
                 autoHideSidebarInactiveWindows: Bool? = nil, flaggedViewLayout: String? = nil,
                 linkOpenMode: String? = nil, terminalInputSource: String? = nil,
                 htmlOverlayZoom: Double? = nil, welcomeShown: Bool? = nil, sessionInfoDisplay: String? = nil,
-                sidebarDensity: String? = nil) {
+                sidebarDensity: String? = nil, inputSourceMode: String? = nil) {
+        self.inputSourceMode = inputSourceMode
         self.sessionInfoDisplay = sessionInfoDisplay
         self.sidebarDensity = sidebarDensity
         self.fontFamily = fontFamily
@@ -632,6 +683,11 @@ public struct AppSettings: Codable, Equatable, Sendable {
     /// The resolved flagged-view layout: the explicit `flaggedViewLayout` when a KNOWN raw value, else `flat`.
     public var effectiveFlaggedViewLayout: FlaggedViewLayout {
         flaggedViewLayout.flatMap(FlaggedViewLayout.init(rawValue:)) ?? .flat
+    }
+
+    /// The resolved keyboard layout lock mode: the explicit `inputSourceMode` when a KNOWN raw value, else `lock`.
+    public var effectiveInputSourceMode: InputSourceMode {
+        inputSourceMode.flatMap(InputSourceMode.init(rawValue:)) ?? .lock
     }
 
     /// The resolved link-open mode: the explicit `linkOpenMode` when a KNOWN raw value, else `browser`.
@@ -803,12 +859,12 @@ public struct AppSettings: Codable, Equatable, Sendable {
         // mode 12 able to drive the blink.
         if let cursorBlink { lines.append("cursor-style-blink = \(cursorBlink)") }
         // a translucent window composites its tint at the AppKit level, so the renderer must draw fully
-        // transparent or the surface and the window stack two tints. at full opacity (or unset) these are
+        // transparent or the surface and the window stack two tints. at full opacity (or unset) it is
         // omitted and ghostty paints its own background.
-        if let backgroundOpacity, backgroundOpacity < 1 {
-            lines.append("background-opacity = 0")
-            lines.append("background-blur = 0")
-        }
+        if let backgroundOpacity, backgroundOpacity < 1 { lines.append("background-opacity = 0") }
+        // always 0: the window draws its own blur, and a `macos-glass-*` value from an earlier layer would
+        // zero the surface alpha even at full opacity, hiding a session's background color.
+        lines.append("background-blur = 0")
         // always emitted (nil = agterm's 3), so the default speed wins over ghostty's per-device defaults
         // (discrete 3 / precision 1). a bare value sets both the wheel and the trackpad.
         lines.append("mouse-scroll-multiplier = \(Self.format(mouseScrollMultiplier ?? 3))")

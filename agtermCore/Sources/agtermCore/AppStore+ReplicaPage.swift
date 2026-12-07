@@ -18,7 +18,7 @@ extension AppStore {
             pane = role
         }
         let overlay = Self.seeded(HtmlOverlay(source: source, navigation: page.navigation, javascript: page.javascript,
-                                              chromeless: page.chromeless, persistent: page.persistent, browse: page.browse,
+                                              acceptFiles: page.acceptFiles == true, chromeless: page.chromeless, persistent: page.persistent, browse: page.browse,
                                               replicaOf: origin, textLog: page.textLog, markdownLinks: page.markdownLinks),
                                   page.textSeed)
         if let failure = openHtmlOverlay(id, pane: pane, overlay: overlay, sizePercent: page.sizePercent, points: page.points,
@@ -49,11 +49,13 @@ extension AppStore {
         case .markdown(let path): return .replica(path: path, content: .markdown)
         case .text(let path, let line): return .replica(path: path, content: .text(line: line))
         case .document(let path): return .replica(path: path, content: .document)
+        case .pdf(let path): return .replica(path: path, content: .pdf)
         // the presenter's own forward decides the URL, so a forwarded source is rewritten before it gets here
         case .forwarded: return nil
         }
     }
 
+    #if !os(iOS)
     /// addReplicaPageCompanion shows another Mac's page companion as a companion of `parentID`, a row attached from
     /// that Mac; the page stays the other Mac's, so closing the row here ends nothing there.
     public func addReplicaPageCompanion(to parentID: UUID, page: PresentationPage, select: Bool,
@@ -81,6 +83,7 @@ extension AppStore {
         }
         return showReplicaPage(overlay, backgroundColor: page.backgroundColor, in: row)
     }
+    #endif
 
     /// fillReplicaPage shows another Mac's page in page row `rowID`, restored here and waiting for it, keeping the row's
     /// id and place.
@@ -116,7 +119,9 @@ extension AppStore {
         guard let row = catalogPageRow(rowID), row.overlayActive else { return }
         row.overlayActive = false
         row.overlayHidden = false
+        clearProgress(of: row.overlaySurface, reason: .replaced)
         row.teardownOverlaySlot()
+        row.overlaySurface = nil
         row.overlayBackgroundColor = nil
         scheduleTreeChanged()
     }
@@ -137,7 +142,8 @@ extension AppStore {
     private static func replicaOverlay(_ page: PresentationPage) -> HtmlOverlay? {
         guard let origin = UUID(uuidString: page.page), let source = replicaSource(page.source) else { return nil }
         return HtmlOverlay(source: source, navigation: page.navigation, javascript: page.javascript,
-                           chromeless: page.chromeless, persistent: page.persistent, browse: page.browse, replicaOf: origin)
+                           acceptFiles: page.acceptFiles == true, chromeless: page.chromeless, persistent: page.persistent,
+                           browse: page.browse, replicaOf: origin)
     }
 
     private func showReplicaPage(_ overlay: HtmlOverlay, backgroundColor: String?,

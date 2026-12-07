@@ -5,7 +5,7 @@ import agtermCore
 
 @MainActor
 final class SidebarFlaggedLayoutTests: XCTestCase {
-    /// Counts full reloads, the only outward sign of a rebuild: node identity and expansion survive one.
+    /// Counts full reloads; a rebuild that only adds or removes session rows edits them in place without one.
     private final class CountingOutlineView: NSOutlineView {
         var reloads = 0
 
@@ -29,6 +29,12 @@ final class SidebarFlaggedLayoutTests: XCTestCase {
 
         var selectedSessionIDs: [UUID] {
             outline.selectedRowIndexes.compactMap { (outline.item(atRow: $0) as? SidebarNode)?.id }
+        }
+
+        func accessibilityLabel(ofSession id: UUID) throws -> String? {
+            let row = try XCTUnwrap((0..<outline.numberOfRows).first { (outline.item(atRow: $0) as? SidebarNode)?.id == id })
+            let cell = try XCTUnwrap(outline.view(atColumn: 0, row: row, makeIfNecessary: false) as? SidebarCellView)
+            return try XCTUnwrap(cell.textField).accessibilityLabel()
         }
 
         func badge(ofWorkspace id: UUID) -> Int? {
@@ -182,6 +188,60 @@ final class SidebarFlaggedLayoutTests: XCTestCase {
         model.setFlaggedViewLayout(.flat)
 
         XCTAssertEqual(sidebar.rows, ["s:a1 : Alpha", "s:c1 : Gamma"])
+    }
+
+    func testFlatListEditsFlaggedRowsWithoutAReload() throws {
+        try assertFlaggedListEditsInPlace(layout: .flat)
+    }
+
+    func testPlainListEditsFlaggedRowsWithoutAReload() throws {
+        try assertFlaggedListEditsInPlace(layout: .plain)
+    }
+
+    func testFlaggedListEmptiesAndRefillsWithoutAReload() throws {
+        let store = try seededStore()
+        store.setSidebarMode(.flagged)
+        let sidebar = mount(store)
+        let add = try installedEmptyStateLink(in: sidebar)
+        let reloads = sidebar.outline.reloads
+        XCTAssertTrue(add.isHiddenOrHasHiddenAncestor)
+
+        for session in store.orderedFlaggedSessions { _ = store.closeSession(session.id) }
+        sidebar.update()
+        XCTAssertEqual(sidebar.rows, [])
+        XCTAssertFalse(add.isHiddenOrHasHiddenAncestor)
+
+        let b1 = try XCTUnwrap(store.namedWorkspaces.first { $0.name == "Beta" }?.sessions.first)
+        store.setFlag(true, forSession: b1.id)
+        sidebar.update()
+        XCTAssertEqual(sidebar.rows, ["s:b1 : Beta"])
+        XCTAssertTrue(add.isHiddenOrHasHiddenAncestor)
+        XCTAssertEqual(sidebar.outline.reloads, reloads)
+    }
+
+    func testFlatListDropsTheCompanionLabelWhenItsParentCloses() throws {
+        let (store, sidebar, log) = try mountFlatListWithFlaggedCompanion()
+        let reloads = sidebar.outline.reloads
+        let a1 = try XCTUnwrap(store.workspaces.first?.sessions.first)
+
+        _ = store.closeExactly([a1.id])
+        sidebar.update()
+
+        XCTAssertEqual(sidebar.rows, ["s:c1 : Gamma", "s:log : Alpha"])
+        XCTAssertNil(try sidebar.accessibilityLabel(ofSession: log.id))
+        XCTAssertEqual(sidebar.outline.reloads, reloads)
+    }
+
+    func testFlatListDropsTheCompanionLabelWhenItIsPromoted() throws {
+        let (store, sidebar, log) = try mountFlatListWithFlaggedCompanion()
+        let reloads = sidebar.outline.reloads
+
+        try store.promoteCompanion(log.id, to: .afterOwnGroup).get()
+        sidebar.update()
+
+        XCTAssertEqual(sidebar.rows, ["s:a1 : Alpha", "s:c1 : Gamma", "s:log : Alpha"])
+        XCTAssertNil(try sidebar.accessibilityLabel(ofSession: log.id))
+        XCTAssertEqual(sidebar.outline.reloads, reloads)
     }
 
     func testTreeLayoutIgnoresTheFocusFilter() throws {
@@ -453,6 +513,97 @@ final class SidebarFlaggedLayoutTests: XCTestCase {
         sidebar.update()
 
         XCTAssertEqual(sidebar.badge(ofWorkspace: alpha.id), 3)
+        XCTAssertEqual(sidebar.outline.reloads, reloads)
+    }
+
+    func testSessionAddAndCloseEditRowsWithoutAReload() throws {
+        let store = try seededStore()
+        let sidebar = mount(store)
+        let reloads = sidebar.outline.reloads
+        let beta = try XCTUnwrap(store.namedWorkspaces.first { $0.name == "Beta" })
+        let b2 = try XCTUnwrap(store.addSession(toWorkspace: beta.id, cwd: "/tmp", name: "b2", select: false))
+        sidebar.update()
+        XCTAssertEqual(sidebar.rows, ["ws:Alpha", "s:a1", "s:a2", "ws:Beta", "s:b1", "s:b2", "ws:Gamma", "s:c1"])
+
+        _ = store.closeSession(b2.id)
+        sidebar.update()
+        XCTAssertEqual(sidebar.rows, ["ws:Alpha", "s:a1", "s:a2", "ws:Beta", "s:b1", "ws:Gamma", "s:c1"])
+        XCTAssertEqual(sidebar.outline.reloads, reloads)
+    }
+
+    func testRowsChangedUnderACollapsedWorkspaceShowWhenItOpens() throws {
+        let store = try seededStore()
+        let alpha = try XCTUnwrap(store.namedWorkspaces.first)
+        let sidebar = mount(store)
+        let alphaNode = try XCTUnwrap(sidebar.outline.item(atRow: 0))
+        sidebar.outline.collapseItem(alphaNode)
+
+        _ = try XCTUnwrap(store.addSession(toWorkspace: alpha.id, cwd: "/tmp", name: "a3", select: false))
+        _ = store.closeSession(alpha.sessions[1].id)
+        sidebar.update()
+        sidebar.outline.expandItem(alphaNode)
+
+        XCTAssertEqual(sidebar.rows, ["ws:Alpha", "s:a1", "s:a3", "ws:Beta", "s:b1", "ws:Gamma", "s:c1"])
+    }
+
+    func testATopLevelOnlyWindowMountsEachRowOnce() throws {
+        let store = try XCTUnwrap(library.activeStore)
+        let root = try XCTUnwrap(store.rootWorkspace)
+        _ = try XCTUnwrap(store.addSession(toWorkspace: root.id, cwd: "/tmp", name: "t1"))
+        _ = try XCTUnwrap(store.addSession(toWorkspace: root.id, cwd: "/tmp", name: "t2"))
+        store.removeWorkspace(try XCTUnwrap(store.namedWorkspaces.first).id)
+
+        XCTAssertEqual(mount(store).rows, ["s:t1", "s:t2"])
+    }
+
+    private func mountFlatListWithFlaggedCompanion() throws -> (AppStore, Sidebar, Session) {
+        let store = try seededStore()
+        let a1 = try XCTUnwrap(store.workspaces.first?.sessions.first)
+        let log = try store.addCompanion(to: a1.id, options: CompanionOptions(name: "log", select: false)).get()
+        store.setFlag(true, forSession: log.id)
+        store.setSidebarMode(.flagged)
+        let sidebar = mount(store)
+        XCTAssertEqual(sidebar.rows, ["s:a1 : Alpha", "s:c1 : Gamma", "s:a1 › log : Alpha"])
+        XCTAssertEqual(try sidebar.accessibilityLabel(ofSession: log.id), "companion")
+        return (store, sidebar, log)
+    }
+
+    private func assertFlaggedListEditsInPlace(layout: FlaggedViewLayout) throws {
+        let store = try seededStore()
+        store.setSidebarMode(.flagged)
+        model.setFlaggedViewLayout(layout)
+        let sidebar = mount(store)
+        let reloads = sidebar.outline.reloads
+        func row(_ session: String, _ workspace: String) -> String {
+            layout == .flat ? "s:\(session) : \(workspace)" : "s:\(session)"
+        }
+        let alpha = try XCTUnwrap(store.namedWorkspaces.first { $0.name == "Alpha" })
+        let beta = try XCTUnwrap(store.namedWorkspaces.first { $0.name == "Beta" })
+        let gamma = try XCTUnwrap(store.namedWorkspaces.first { $0.name == "Gamma" })
+        let a1 = try XCTUnwrap(alpha.sessions.first)
+        let b1 = try XCTUnwrap(beta.sessions.first)
+        let c1 = try XCTUnwrap(gamma.sessions.first)
+        XCTAssertEqual(sidebar.selectedSessionIDs, [a1.id])
+        XCTAssertEqual(sidebar.rows, [row("a1", "Alpha"), row("c1", "Gamma")])
+
+        store.setFlag(true, forSession: b1.id)
+        store.renameWorkspace(gamma.id, to: "Delta")
+        sidebar.update()
+        XCTAssertEqual(sidebar.rows, [row("a1", "Alpha"), row("c1", "Delta"), row("b1", "Beta")])
+
+        _ = store.closeSession(a1.id)
+        let replacement = try XCTUnwrap(store.selectedSessionID)
+        let multiSelection = store.sidebarSelectionIDs
+        sidebar.update()
+        XCTAssertEqual(sidebar.rows, [row("c1", "Delta"), row("b1", "Beta")])
+        XCTAssertEqual(store.selectedSessionID, replacement)
+        XCTAssertEqual(store.sidebarSelectionIDs, multiSelection)
+        XCTAssertEqual(sidebar.selectedSessionIDs, [replacement])
+
+        store.setFlag(false, forSession: c1.id)
+        sidebar.update()
+        XCTAssertEqual(sidebar.rows, [row("b1", "Beta")])
+        XCTAssertEqual(sidebar.selectedSessionIDs, store.selectedSessionID.map { [$0] } ?? [])
         XCTAssertEqual(sidebar.outline.reloads, reloads)
     }
 

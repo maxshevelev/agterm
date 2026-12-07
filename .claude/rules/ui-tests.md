@@ -44,6 +44,11 @@ These run inside the app, so a mistake can kill the host instead of failing an a
   A hosted test sending a ⌘ chord offers it to `window.performKeyEquivalent` first, as
   `HtmlPageTestCase.sendKey` does. Owner PRs skip the hosted job, so a hosted test that fails only on CI's
   macOS 26 first fails on the master push; a throwaway branch with a push-triggered workflow runs it there first.
+- Never pass a fake `NSDraggingInfo` to `WKWebView`'s own `performDragOperation`: the host exits with code 1 at
+  the start of the next test. Assert what agterm decides before handing over (`HtmlOverlayFileDrop.admits`, the
+  `draggingEntered` answer), as `HtmlOverlayFileDropTests` does.
+- A hosted `_killWebContentProcess` on a page's web view never reaches `webViewWebContentProcessDidTerminate`;
+  call the delegate method directly. The document is still alive then, so its scripts keep running.
 - Never stub `GhosttyApp`; its handler is the only crash record.
 - `AGTERM_HOSTED_TESTS=1`, set by the `agtermTests` scheme, renders `HostedTestPlaceholder`, skips the
   launch `NSApp.activate()`, and skips the scene task that assigns `appDelegate.library`; it stays nil.
@@ -156,6 +161,9 @@ These run inside the app, so a mistake can kill the host instead of failing an a
   EPERM. A test needing an HTTP server has the app run it in a background session
   (`session.new` with `/usr/bin/python3 -m http.server PORT --bind 127.0.0.1 --directory DIR`) and polls
   it from the runner as a client; see `ControlHtmlOverlayUITests`.
+- A file URL the sandboxed runner writes to `NSPasteboard.general` never reaches the app, but PNG data does:
+  a paste test that needs a real menu seeds an image-only board through `seedPasteboard`, as
+  `ControlHtmlOverlayUITests`' right-click Paste test does, and leaves Finder URLs to hosted tests.
 
 ## Runs from a shell in the live terminal
 
@@ -178,3 +186,8 @@ These run inside the app, so a mistake can kill the host instead of failing an a
   connecting. Both runners recovered once Eugene allowed the pending authorization, with the same stale
   session host and the same `testmanagerd` still running, so neither needs a restart. SIP refuses
   `launchctl kickstart -k` on `testmanagerd`. [Unverified] which authorization that was.
+  One measured cause (2026-11-30) is a pending authentication request: coreauthd logged `evaluatePolicy:2` with
+  the option `2 = "Enable UI Automation"` for `/usr/libexec/testmanagerd` in the timed-out run's window, and
+  tccd logged no `-67034`. `automationmodetool` with no argument says whether Automation Mode needs
+  authentication. When that request is in the log (subsystem `com.apple.LocalAuthentication`), ask Eugene to be at the
+  keyboard for the retry; the next run with him there passed.

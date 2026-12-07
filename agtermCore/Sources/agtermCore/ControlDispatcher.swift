@@ -23,8 +23,8 @@ public struct ControlDispatcher {
         case .eventsRead:
             return dispatchEventsRead(request)
         case .sessionNew, .sessionDuplicate, .sessionSelect, .sessionGo, .sessionClose, .sessionTerminate, .sessionRename,
-                .sessionReveal, .sessionMove, .sessionFlag, .sessionContext, .sessionInfo, .sessionSeen, .sessionStatus,
-                .sessionRestore:
+                .sessionReveal, .sessionMove, .sessionFlag, .sessionContext, .sessionInfo, .sessionProgress, .sessionSeen,
+                .sessionStatus, .sessionRestore:
             return await dispatchSessionCommand(request)
         case .sessionTint, .workspaceTint:
             return dispatchTint(request)
@@ -96,8 +96,10 @@ public struct ControlDispatcher {
             return nil
         case .pickOpen, .pickResult, .pickCancel:
             return dispatchPickCommand(request)
-        case .askOpen, .askResult, .askCancel:
+        case .askOpen, .askAgent, .askResult, .askCancel:
             return dispatchAskCommand(request)
+        case .questionAnswer, .questionPresence:
+            return dispatchQuestionCommand(request)
         case .msgSend, .msgRead, .msgAck:
             return dispatchMessageCommand(request)
         case .sessionHudOpen, .sessionHudUpdate, .sessionHudClose:
@@ -263,6 +265,8 @@ public struct ControlDispatcher {
             return dispatchSessionContext(request)
         case .sessionInfo:
             return dispatchSessionInfo(request)
+        case .sessionProgress:
+            return dispatchSessionProgress(request)
         case .sessionSeen:
             return actions.markSessionSeen(request.target, window: request.args?.window)
         case .sessionStatus:
@@ -398,6 +402,10 @@ public struct ControlDispatcher {
         case .sessionSwap:
             return await actions.swapSessionPanes(request.target, window: request.args?.window)
         case .sessionLead:
+            // a pane identity rides in the same selector, so a host that predates it refuses it as an invalid pane
+            if let identity = request.args?.pane.flatMap(UUID.init(uuidString:)) {
+                return actions.takeSessionLead(request.target, window: request.args?.window, identity: identity)
+            }
             switch parseSurfacePane(request.args?.pane) {
             case .pane(let pane): return actions.takeSessionLead(request.target, window: request.args?.window, pane: pane)
             case .rejected(let rejection): return rejection

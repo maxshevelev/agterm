@@ -58,14 +58,15 @@ struct ControlDispatcherCompanionsTests {
         #expect(decoded.cmd == .sessionCompanionDuplicate)
     }
 
-    @Test func companionPageAttachRoutesTargetAndWindow() async {
+    @Test(arguments: [Bool?.none, true])
+    func companionPageAttachRoutesTargetWindowAndTheViewersSupport(_ accepts: Bool?) async {
         let actions = MockControlActions()
 
         let response = await ControlDispatcher(actions: actions).dispatch(
-            ControlRequest(cmd: .sessionCompanionPageAttach, target: "pg", args: ControlArgs(window: "win")))
+            ControlRequest(cmd: .sessionCompanionPageAttach, target: "pg", args: ControlArgs(window: "win", acceptFiles: accepts)))
 
         #expect(response == ControlResponse(ok: true))
-        #expect(actions.calls == [.companionPageAttach(target: "pg", window: "win")])
+        #expect(actions.calls == [.companionPageAttach(target: "pg", window: "win", acceptsFiles: accepts == true)])
     }
 
     @Test func sessionCollapseAndExpandRouteExpandedFlag() async {
@@ -138,6 +139,38 @@ struct ControlDispatcherCompanionsTests {
         #expect(actions.calls.isEmpty)
     }
 
+    @Test(arguments: [Command.sessionCompanionPage, .sessionPage])
+    func aPageRowCarriesAcceptFiles(_ cmd: Command) async {
+        let actions = MockControlActions()
+        let request = ControlRequest(cmd: cmd, target: "p1", args: ControlArgs(html: "/tmp/a/page.html", javascript: true,
+                                                                               acceptFiles: true))
+
+        let response = await ControlDispatcher(actions: actions).dispatch(request)
+
+        #expect(response == ControlResponse(ok: true))
+        let options: ControlSessionOverlayOpenOptions? = switch actions.calls.first {
+        case .companionPage(_, _, let options)?, .pageSession(_, _, let options)?: options
+        default: nil
+        }
+        #expect(options?.acceptFiles == true)
+        #expect(options?.javascript == true)
+    }
+
+    @Test(arguments: [Command.sessionCompanionPage, .sessionPage])
+    func aPageRowRefusesAcceptFilesWithoutAJavaScriptFilePage(_ cmd: Command) async {
+        let actions = MockControlActions()
+        let dispatcher = ControlDispatcher(actions: actions)
+
+        let noJS = await dispatcher.dispatch(ControlRequest(cmd: cmd, target: "p1", args: ControlArgs(
+            html: "/tmp/a/page.html", acceptFiles: true)))
+        let url = await dispatcher.dispatch(ControlRequest(cmd: cmd, target: "p1", args: ControlArgs(
+            url: "https://example.com/", javascript: true, acceptFiles: true)))
+
+        #expect(noJS == ControlResponse(ok: false, error: OverlayHtmlError.acceptFilesRequiresJS))
+        #expect(url == ControlResponse(ok: false, error: OverlayHtmlError.acceptFilesRequiresHtml))
+        #expect(actions.calls.isEmpty)
+    }
+
     @Test func companionPageRawStringMapsToItsCommand() throws {
         let request = try JSONDecoder().decode(ControlRequest.self, from: Data(#"{"cmd":"session.companion.page","target":"p1"}"#.utf8))
         #expect(request.cmd == .sessionCompanionPage)
@@ -176,6 +209,7 @@ struct ControlDispatcherCompanionsTests {
         (ControlArgs(image: "/tmp/a.png"), OverlayHtmlError.pageSessionNeedsPage),
         (ControlArgs(markdownFile: "/tmp/r.md"), OverlayHtmlError.pageSessionNeedsPage),
         (ControlArgs(textFile: "/tmp/a.go"), OverlayHtmlError.pageSessionNeedsPage),
+        (ControlArgs(pdf: "/tmp/a.pdf"), OverlayHtmlError.pageSessionNeedsPage),
         (ControlArgs(pane: "right", html: "/tmp/p.html"), "a page session is full size: it takes no --pane, --size-percent, --width or --height"),
         (ControlArgs(sizePercent: 50, html: "/tmp/p.html"), "a page session is full size: it takes no --pane, --size-percent, --width or --height"),
         (ControlArgs(height: 300, html: "/tmp/p.html"), "a page session is full size: it takes no --pane, --size-percent, --width or --height"),

@@ -194,7 +194,7 @@ final class ControlServerPaneLeadTests: XCTestCase {
 
         zmxReply = { _ in throw ZmxClient.CommandError.failed(1, "error: type rejected") }
         XCTAssertEqual(server.coveredType("lost", into: view, session: session),
-                       ControlResponse(ok: false, error: "the pane's zmx daemon did not accept the input"),
+                       ControlResponse(ok: false, error: "could not confirm that the pane's zmx daemon queued the input; do not retry automatically"),
                        "input the daemon did not queue must never answer ok")
     }
 
@@ -225,8 +225,9 @@ final class ControlServerPaneLeadTests: XCTestCase {
         view._markedRange = NSRange(location: 0, length: 2)
 
         zmxReply = { _ in throw ZmxClient.CommandError.timedOut }
-        XCTAssertEqual(server.coveredType("hao\n", into: view, session: UUID())?.ok, false)
-        XCTAssertEqual(view.pendingComposition, "ni", "input that was not delivered leaves the composition alone")
+        XCTAssertEqual(server.coveredType("hao\n", into: view, session: UUID()),
+                       ControlResponse(ok: false, error: "could not confirm that the pane's zmx daemon queued the input; do not retry automatically"))
+        XCTAssertEqual(view.pendingComposition, "ni", "input the daemon did not confirm leaves the composition alone")
 
         zmxReply = { _ in "" }
         XCTAssertEqual(server.coveredType("hao\n", into: view, session: UUID())?.ok, true)
@@ -348,6 +349,37 @@ final class ControlServerPaneLeadTests: XCTestCase {
                        ControlResponse(ok: false, error: "session has no split pane"))
         XCTAssertEqual(server.takeSessionLead(session.id.uuidString, window: nil, pane: .scratch),
                        ControlResponse(ok: false, error: "the scratch terminal has no lead"))
+    }
+
+    func testSessionLeadByIdentityTakesThatPaneWhereverItSitsAndNeverItsReplacement() throws {
+        let server = makeServer()
+        let store = try XCTUnwrap(library.activeStore)
+        let session = try XCTUnwrap(store.addSession(toWorkspace: try XCTUnwrap(store.currentWorkspaceID),
+                                                     cwd: NSHomeDirectory()))
+        var taken: [GhosttySurfaceView] = []
+        PaneLead.reattach = { view, _ in taken.append(view) }
+        let (left, leftID) = try pane(role: .follower)
+        let (right, rightID) = try pane(role: .follower)
+        session.surface = left
+        session.splitSurface = right
+        session.hasSplit = true
+
+        XCTAssertNil(store.swapPanes(session.id))
+        XCTAssertTrue(server.takeSessionLead(session.id.uuidString, window: nil, identity: leftID).ok)
+        XCTAssertTrue(taken.last === left, "the swap moved the pane, and its identity follows it")
+
+        session.surface = right
+        session.splitSurface = nil
+        session.hasSplit = false
+        XCTAssertTrue(server.takeSessionLead(session.id.uuidString, window: nil, identity: rightID).ok)
+        XCTAssertTrue(taken.last === right, "a promotion moved the pane into the primary slot")
+
+        let (replacement, _) = try pane(role: .follower)
+        session.splitSurface = replacement
+        session.hasSplit = true
+        XCTAssertEqual(server.takeSessionLead(session.id.uuidString, window: nil, identity: leftID),
+                       ControlResponse(ok: false, error: "no pane \(leftID.uuidString) in this session"))
+        XCTAssertEqual(taken.count, 2, "the pane that took the removed one's slot is never taken")
     }
 
     func testSessionLeadDuringAReattachWithoutTheClaimTakesTheLeadOnItsFirstReport() throws {

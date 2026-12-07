@@ -42,6 +42,28 @@ struct AppStoreReplicaPageTests {
         #expect(store.session(withID: parent.id) != nil)
     }
 
+    @Test(arguments: [false, true])
+    func aReplicaKeepsWhetherThePageAcceptsFiles(accepts: Bool) throws {
+        let (store, session) = try attached(split: false)
+        var offered = page()
+        offered.acceptFiles = accepts ? true : nil
+
+        #expect(store.presentReplicaPage(offered, forSession: session.id) == nil)
+        #expect(session.htmlOverlay?.acceptFiles == accepts)
+    }
+
+    @Test(arguments: [false, true])
+    func aReplicaPageRowKeepsWhetherThePageAcceptsFiles(accepts: Bool) throws {
+        let store = makeStore()
+        let ws = store.addWorkspace(name: "work")
+        var offered = page()
+        offered.acceptFiles = accepts ? true : nil
+
+        let row = try store.addReplicaPageRoot(toWorkspace: ws.id, host: "buildbox", name: nil, page: offered, select: false).get()
+
+        #expect(row.htmlOverlay?.acceptFiles == accepts)
+    }
+
     @Test func aMarkdownReplicaKeepsTheOriginsLinkGrantAndNavigationOnlyWithIt() throws {
         let (store, session) = try attached(split: false)
         let grant = MarkdownLinkGrant(path: "/docs/README.md", root: "/docs")
@@ -132,6 +154,7 @@ struct AppStoreReplicaPageTests {
         (.markdown(path: "/docs/README.md"), .markdown),
         (.text(path: "/src/main.go", line: 12), .text(line: 12)),
         (.document(path: "/docs/pr.html"), .document),
+        (.pdf(path: "/docs/spec.pdf"), .pdf),
     ])
     func aContentPageIsShownAsAReplicaOfItsKind(source: PresentationPageSource, content: ReplicaContent) throws {
         let (store, session) = try attached()

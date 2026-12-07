@@ -36,6 +36,9 @@ struct PresentationFramesTests {
         PresentationFrame(gen: 1, rev: 16, body: .presenterVacant),
         PresentationFrame(gen: 1, rev: 16, body: .ended),
         PresentationFrame(gen: 1, rev: 16, body: .leadReport(PresentationLeadReport(leaders: [UUID()]))),
+        PresentationFrame(gen: 1, rev: 16, body: .viewReport(PresentationViewReport(panes: [UUID()]))),
+        PresentationFrame(gen: 1, rev: 16, body: .heldPanes(PresentationHeldPanes([UUID(), UUID()]))),
+        PresentationFrame(gen: 1, rev: 16, body: .handBack(PresentationHandBack(pane: UUID()))),
         PresentationFrame(gen: 1, rev: 17, body: .askRequest(PresentationAsk(
             PendingAsk(id: "a1", title: "deploy?", message: "to prod", buttons: [ControlAskButton(id: "y", label: "Yes", hotkey: "y")],
                        defaultID: "y", style: .gui, align: .center, width: 40),
@@ -122,6 +125,10 @@ struct PresentationFramesTests {
             page: "p8", token: "t8", source: .document(path: "/tmp/agdoc/pr.html"), identity: "pr.html",
             chromeless: false, javascript: false, navigation: false, browse: false, persistent: false, backgroundColor: nil,
             pane: nil, sizePercent: 95, follow: false))),
+        PresentationFrame(gen: 1, rev: 56, body: .pageRequest(PresentationPage(
+            page: "p11", token: "t11", source: .pdf(path: "/tmp/docs/spec.pdf"), identity: "spec.pdf",
+            chromeless: false, javascript: false, navigation: false, browse: false, persistent: false, backgroundColor: nil,
+            pane: nil, sizePercent: 95, follow: false))),
         PresentationFrame(gen: 1, rev: 54, body: .pageRequest(PresentationPage(
             page: "p9", token: "t9", source: .markdown(path: "/tmp/notes/README.md"), identity: "README.md",
             chromeless: false, javascript: false, navigation: true, browse: false, persistent: false, backgroundColor: nil,
@@ -135,6 +142,10 @@ struct PresentationFramesTests {
             chromeless: false, javascript: false, navigation: false, browse: false, persistent: false, backgroundColor: nil,
             pane: nil, sizePercent: 95, follow: false, textLog: TextLog(tail: 200, follow: true),
             textSeed: PresentationTextState(following: false, query: "error", revision: 3, wrap: true)))),
+        PresentationFrame(gen: 1, rev: 59, body: .pageRequest(PresentationPage(
+            page: "p11", token: "t11", source: .file(path: "/tmp/drop.html", grantRoot: nil), identity: "drop.html",
+            chromeless: false, javascript: true, navigation: false, browse: false, persistent: false, backgroundColor: nil,
+            pane: nil, sizePercent: nil, follow: false, acceptFiles: true))),
         PresentationFrame(gen: 1, rev: 56, body: .pageCommand(PresentationPageCommand(page: "p10", seq: 1, action: .follow, toggle: .toggle))),
         PresentationFrame(gen: 1, rev: 57, body: .pageCommand(PresentationPageCommand(page: "p10", seq: 2, action: .search, query: "timeout"))),
         PresentationFrame(gen: 1, rev: 58, body: .pageCommand(PresentationPageCommand(page: "p10", seq: 3, action: .changes, step: .prev))),
@@ -333,7 +344,7 @@ struct PresentationFramesTests {
         let request = String(decoding: try PresentationCodec.encode(PresentationFrame(gen: 1, rev: 1, body: .pageRequest(page))), as: UTF8.self)
         let report = String(decoding: try PresentationCodec.encode(PresentationFrame(gen: 1, rev: 2, body: .pageState(state))), as: UTF8.self)
 
-        #expect(!request.contains("textLog") && !request.contains("textSeed"))
+        #expect(!request.contains("textLog") && !request.contains("textSeed") && !request.contains("acceptFiles"))
         #expect(!report.contains(#""text""#))
     }
 
@@ -445,6 +456,50 @@ struct PresentationFramesTests {
 
         guard case .snapshot(let snapshot) = frame.body else { Issue.record("not a snapshot"); return }
         #expect(snapshot.companions == nil)
+    }
+
+    @Test @MainActor func aProgressFrameAndSnapshotCarryThePaneStateAndRemainingLifetime() throws {
+        let pane = UUID()
+        let set = PresentationProgress(pane: pane, state: "set", percent: 42, remaining: 15)
+        let line = try PresentationCodec.encode(PresentationFrame(gen: 1, rev: 2, body: .progress(set)))
+        let snapshot = PresentationSnapshot(status: nil, hud: nil,
+                                            progress: [set, PresentationProgress(pane: UUID(), state: "pause", percent: nil, remaining: 3)])
+        let snapshotLine = try PresentationCodec.encode(PresentationFrame(gen: 1, rev: 1, body: .snapshot(snapshot)))
+        let clear = PresentationProgress(pane: pane, state: nil, percent: nil, remaining: 0)
+        let clearLine = try PresentationCodec.encode(PresentationFrame(gen: 1, rev: 3, body: .progress(clear)))
+
+        #expect(String(decoding: line, as: UTF8.self).contains(#""kind":"progress""#))
+        #expect(try PresentationCodec.decode(line.dropLast()).body == .progress(set))
+        #expect(try PresentationCodec.decode(snapshotLine.dropLast()).body == .snapshot(snapshot))
+        #expect(try PresentationCodec.decode(clearLine.dropLast()).body == .progress(clear))
+        #expect(PresentationHub.supportedKinds.contains(PresentationHub.progressKind))
+    }
+
+    @Test @MainActor func aJobProgressFrameRoundTripsUnderItsOwnKind() throws {
+        let progress = PresentationJobProgress(job: "j-1", state: "set", percent: 42, remaining: 15)
+        let line = try PresentationCodec.encode(PresentationFrame(gen: 1, rev: 2, body: .jobProgress(progress)))
+
+        #expect(String(decoding: line, as: UTF8.self).contains(#""kind":"job.progress""#))
+        #expect(try PresentationCodec.decode(line.dropLast()).body == .jobProgress(progress))
+        #expect(PresentationHub.supportedKinds.contains(PresentationHub.jobProgressKind))
+    }
+
+    @Test func aProgressFrameWithAStateThisBuildDoesNotKnowStillDecodes() throws {
+        let pane = UUID()
+        let line = Data(#"{"kind":"progress","gen":1,"rev":2,"progress":{"pane":"\#(pane.uuidString)","state":"warning","remaining":9}}"#.utf8)
+
+        let frame = try PresentationCodec.decode(line)
+
+        #expect(frame.body == .progress(PresentationProgress(pane: pane, state: "warning", percent: nil, remaining: 9)))
+    }
+
+    @Test func aSnapshotFromAnOriginWithoutProgressDecodesWithNone() throws {
+        let line = Data(#"{"kind":"snapshot","gen":1,"rev":1,"snapshot":{"context":"PR #517"}}"#.utf8)
+
+        let frame = try PresentationCodec.decode(line)
+
+        guard case .snapshot(let snapshot) = frame.body else { Issue.record("not a snapshot"); return }
+        #expect(snapshot.progress == nil)
     }
 
     @Test func anUnknownKindDecodesToUnknownAndKeepsItsOrdering() throws {

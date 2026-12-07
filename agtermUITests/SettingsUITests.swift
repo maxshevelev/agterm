@@ -13,6 +13,7 @@ final class SettingsUITests: XCTestCase {
             .appendingPathComponent("agterm-uitest-\(UUID().uuidString)", isDirectory: true)
         app = XCUIApplication()
         app.launchEnvironment["AGTERM_STATE_DIR"] = stateDir.path
+        app.launchEnvironment["AGTERM_SSH_FIXTURE"] = stateDir.appendingPathComponent("ssh").path
         app.launchForUITest()
         XCTAssertTrue(app.staticTexts["session-row"].firstMatch.waitForHittable(timeout: 20), "seeded session should be hittable")
     }
@@ -100,6 +101,42 @@ final class SettingsUITests: XCTestCase {
                       "the default 'On first key' should remove statusReset from settings.json")
     }
 
+    func testInputSourceModePickerPersistsAndTheKeyMappingTabFits() throws {
+        let mode = settingsControl(tab: "Key Mapping", control: "settings-input-source-mode")
+        XCTAssertFalse(mode.isEnabled, "the mode picker should be disabled while no layout is chosen")
+
+        app.terminate()
+        let seeded = #"{ "terminalInputSource": "com.umputun.agterm.uitest.unavailable" }"#
+        try Data(seeded.utf8).write(to: stateDir.appendingPathComponent("settings.json"))
+        app.launchForUITest()
+        XCTAssertTrue(app.staticTexts["session-row"].firstMatch.waitForHittable(timeout: 20), "seeded session should be hittable")
+
+        let picker = settingsControl(tab: "Key Mapping", control: "settings-input-source-mode")
+        XCTAssertTrue(picker.isEnabled, "the mode picker should be enabled once a layout is chosen")
+
+        let last = app.descendants(matching: .any)["settings-hooks-reload"].firstMatch
+        XCTAssertTrue(last.waitForExistence(timeout: 5), "the Key Mapping tab's last control should exist")
+        let window = app.windows.containing(.any, identifier: "settings-input-source-mode").firstMatch
+        XCTAssertLessThanOrEqual(last.frame.maxY, window.frame.maxY, "the Key Mapping tab's last control should be on screen")
+        let before = last.frame.minY
+        last.scroll(byDeltaX: 0, deltaY: -80)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        XCTAssertEqual(last.frame.minY, before, accuracy: 0.5, "the Key Mapping tab should not scroll")
+        picker.click()
+        let switchOnFocus = app.menuItems["Switch on focus"]
+        XCTAssertTrue(switchOnFocus.waitForExistence(timeout: 5), "the mode picker should offer 'Switch on focus'")
+        switchOnFocus.click()
+        XCTAssertTrue(poll { self.settingsValue("inputSourceMode") == "switchOnFocus" },
+                      "selecting 'Switch on focus' should persist inputSourceMode=switchOnFocus to settings.json")
+
+        picker.click()
+        let lock = app.menuItems["Lock"]
+        XCTAssertTrue(lock.waitForExistence(timeout: 5), "the mode picker should offer 'Lock'")
+        lock.click()
+        XCTAssertTrue(poll { self.settingsObject()?["inputSourceMode"] == nil },
+                      "the default 'Lock' should remove inputSourceMode from settings.json")
+    }
+
     // a grouped Form scrolls, so an overflowing tab still reports every control as hittable, and its last
     // text can sit inside the window while the section's bottom inset does not. Scrolling is the only
     // direct measure: content that fits does not move.
@@ -167,6 +204,31 @@ final class SettingsUITests: XCTestCase {
         browser.click()
         XCTAssertTrue(poll { self.settingsValue("linkOpenMode") == nil },
                       "the default 'Browser' should remove linkOpenMode from settings.json")
+    }
+
+    func testPhonesTabFitsAndAddPhoneRefusesACodeSshdCannotConfirm() throws {
+        let add = settingsControl(tab: "Phones", control: "settings-phones-add")
+        let window = app.windows.containing(.any, identifier: "settings-phones-add").firstMatch
+        let note = app.staticTexts.matching(NSPredicate(format: "value BEGINSWITH %@", "Remove stops new logins")).firstMatch
+        XCTAssertTrue(note.waitForExistence(timeout: 5), "the Phones tab should say what Remove does")
+        XCTAssertLessThanOrEqual(note.frame.maxY, window.frame.maxY, "the Remove note should be on screen")
+        let before = note.frame.minY
+        note.scroll(byDeltaX: 0, deltaY: -80)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        XCTAssertEqual(note.frame.minY, before, accuracy: 0.5, "the Phones tab should not scroll")
+        try window.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: NSTemporaryDirectory() + "settings-phones.png"))
+
+        add.click()
+        let refusal = app.staticTexts["settings-phones-unconfirmed"].firstMatch
+        XCTAssertTrue(refusal.waitForExistence(timeout: 15), "Add Phone… should open the sheet and refuse without sshd's settings")
+        XCTAssertTrue((refusal.value as? String)?.hasPrefix("No pairing code: sshd did not report") == true,
+                      "the refusal should name what is missing, got \(String(describing: refusal.value))")
+        XCTAssertFalse(app.buttons["settings-phones-copy"].isEnabled, "a refused sheet has no code to copy")
+        try window.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: NSTemporaryDirectory() + "settings-phones-add.png"))
+        app.buttons["Cancel"].firstMatch.click()
+        XCTAssertTrue(refusal.waitForNonExistence(timeout: 5), "Cancel should close the sheet")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: stateDir.appendingPathComponent("ssh/.ssh").path),
+                       "a refused code should write no keys file")
     }
 
     func testDockBouncePickerPersists() throws {

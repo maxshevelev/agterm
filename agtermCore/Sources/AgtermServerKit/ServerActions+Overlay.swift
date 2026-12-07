@@ -39,9 +39,15 @@ extension ServerActions {
     /// fetches its content over a page channel.
     func openPage(_ page: HtmlSource, in session: Session, options: ControlSessionOverlayOpenOptions) -> ControlResponse {
         // with no Mac connected the log page waits for one; a connected one without live text pages would show it static
-        if options.textLog != nil, let hub = store.presentationHub, let recipient = store.pageRecipient(session, pane: options.pane),
+        let recipient = store.pageRecipient(session, pane: options.pane, log: options.textLog != nil, accepts: options.acceptFiles)
+        if options.textLog != nil, let hub = store.presentationHub, let recipient,
            !hub.supports(PresentationHub.pageTextKind, owner: recipient) {
             return ControlResponse(ok: false, error: OverlayHtmlError.logRemote)
+        }
+        // an accepting page waits for a Mac the same way; a connected one without it would hand an image to WebKit
+        if options.acceptFiles, let hub = store.presentationHub, let recipient,
+           !hub.supports(PresentationHub.pageAcceptKind, owner: recipient) {
+            return ControlResponse(ok: false, error: OverlayHtmlError.acceptRemote)
         }
         let checked: ControlSessionOverlayOpenOptions
         switch Self.checkedPage(page, options: options) {
@@ -90,14 +96,17 @@ extension ServerActions {
             guard case .success(let data) = BoundedFile.read(path: path, maxBytes: DocumentPage.maxBytes), DocumentPage.page(data) != nil
             else { return .failure(PageCheckFailure(message: "not a readable UTF-8 html file: \(path)")) }
             return .success(options)
+        case .pdf(let path):
+            if case .failure(let failure) = PdfPage.check(path: path) { return .failure(PageCheckFailure(message: "\(failure)")) }
+            return .success(options)
         case .file, .url, .replica, .unreadable:
             return .success(options)
         }
     }
 
     static func pageOverlay(_ page: HtmlSource, options: ControlSessionOverlayOpenOptions) -> HtmlOverlay {
-        HtmlOverlay(source: page, navigation: options.navigation, javascript: options.javascript, chromeless: options.chromeless,
-                    persistent: options.persistent, browse: options.browse, clicked: options.clicked, textLog: options.textLog,
+        HtmlOverlay(source: page, navigation: options.navigation, javascript: options.javascript, acceptFiles: options.acceptFiles,
+                    chromeless: options.chromeless, persistent: options.persistent, browse: options.browse, clicked: options.clicked, textLog: options.textLog,
                     markdownLinks: options.markdownLinks, imagePixels: options.imagePixels)
     }
 

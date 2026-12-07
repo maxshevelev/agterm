@@ -29,13 +29,15 @@ paths:
   `handleSingleClick` reads that frame. `SidebarRowIndentTests` splits by version: the tight-gap cases run on 27
   and up, the indent and trailing-edge cases everywhere, and `testBelowTheGateFramesMatchAPlainOutline` only
   below the gate, where it is the only thing pinning earlier layouts as untouched. Do not re-gate or drop it.
+  An aligned top-level leaf (Top-level sessions) is the one row placed on every version while the strip is reserved.
 - `reservesDisclosureColumn` drops that strip on every version while `InterfaceElement.workspaceChevrons` is
   hidden and in the flat and plain flagged lists, which never draw a level-0 triangle. Level-0 triangles then get
   an empty frame and a companion parent's ends at its content; never hide one through
   `shouldShowOutlineCellForItem`, which makes AppKit refuse to collapse that item. A dropped strip also narrows
   the scroll view's left inset from 8 to 6, keyed on the flag, never the setting.
   The flat and plain lists (`listsSessionsFlat`) also start the selection pill at the row edge and their cells at 6,
-  so the icon keeps the tree's 8pt padding inside it; a hidden-chevron tree keeps the 8pt pill.
+  so the icon keeps the tree's 8pt padding inside it; a hidden-chevron tree keeps the 8pt pill except on rows whose
+  first glyph sits at the outline's edge (Top-level sessions).
   Every workspace row menu offers Collapse/Expand Workspace through the row click's
   `toggleExpansion`, so a hidden chevron with row click off still leaves a mouse fold.
 - macOS 27 hides `NSMenuItem` images under the default `preferredImageVisibility` (`.automatic`), which is
@@ -167,6 +169,9 @@ paths:
   checks an entry only when every target shares it and disables Show On unless every target is tinted.
   An untinted row counts as the last Show On pick (`Coordinator.tintPlacement`, app-wide, never persisted), which a
   menu color pick starts it on; the palette and `session.tint` keep starting on the icon.
+- A session row's `SidebarProgressBar` (2 pt, under the name) is redrawn in place by `applyRowProgress`, which
+  `reconcile` runs on every path, a rename in flight included: it touches no row, so it cannot detach the editor.
+  It never joins `RowContent`, so a report never reloads a row. [[control-api]] Progress owns what it shows.
 - A session with an info line (`session.info`, [[control-api]]) uses the `session-info-cell` identifier and a
   taller row from `SidebarInfoMetrics`: the plain row, plus one line set 1.5 points smaller with a 9-point
   minimum, lifted 6 points into the plain row's bottom padding. The title row centers in a band of plain
@@ -262,6 +267,9 @@ paths:
 - `rebuildAndReload` records what it rendered (`lastMode`, `lastFlaggedLayout`, `lastShape`, the row-content
   snapshot) itself, not `reconcile`: the mount builds directly, and an unrecorded first build makes the next
   reconcile rebuild for a change that never happened.
+- A rebuild that only adds or removes session rows under unchanged containers, each visible and expanded or the outline
+  root, edits them in place in every layout instead of `reloadData` (`WorkspaceSidebar+RowInsertion.swift` owns why);
+  the mount, a metrics change and anything else reload fully.
 - A mode or layout switch moves the selected row, possibly under a collapsed workspace, while the selected id
   stays the same. `rebuildAndReload` compares against the previously rendered mode and layout before
   overwriting them and clears `lastRevealedSelection` only for that switch, so the next `syncSelection`
@@ -288,9 +296,25 @@ paths:
 ## Top-level sessions
 
 - The root container has no row: `workspaceProjection` yields it first and the Coordinator lists its session nodes as
-  level-0 rows ahead of the workspace rows. Without the disclosure strip a root parent's triangle has no room, so
-  `SidebarOutlineView.rootBlockShift` indents the root block one step instead of reserving the strip. With the strip
-  the root rows stay level with the workspace rows and `selectionMinX(atRow:)` starts their pill at 0, over the triangle.
+  level-0 rows ahead of the workspace rows.
+- A root parent and its companions: without the disclosure strip the parent's triangle has no room, so
+  `SidebarOutlineView.rootBlockShift` indents them one step instead of reserving the strip. With the strip the parent
+  stays level with the workspace rows and, while both workspace glyphs show, `selectionMinX(atRow:)` starts its pill
+  at 0, over the triangle.
+- A root leaf (an outline row with no children) follows the same layout while both workspace glyphs show. Once either
+  is hidden (`alignsTopLevelLeaves`), the leaf's icon lines up with the workspace row's first visible glyph, the
+  chevron, the workspace icon or the name, on every version: under the chevron its x comes from AppKit's native
+  level-0 triangle frame, never a constant.
+  While a top-level session draws a disclosure triangle in the current tree, the leaf keeps the sibling icon column
+  instead, since a leaf under that chevron reads as its parent; `triangleAnchor`, refreshed by every full reload,
+  answers it, and a first or last companion always reloads fully (`rowLayout`).
+  Hiding either glyph re-tiles through `applySidebarMetricsIfChanged`, not only the cells.
+- A row whose first glyph sits at the outline's edge (`overhangsLeadingEdge`: a top-level session while either glyph
+  is hidden, and a companion parent at any level while chevrons are hidden) starts its pill 4pt into the scroll view's
+  left inset. `SidebarRowView` draws that pill in an unclipped `CAShapeLayer`, since its own drawing stops at its
+  bounds; widening the row through `rect(ofRow:)` instead misplaces its disclosure button, which AppKit positions
+  against its internal row origin. A drop target draws its pill in the row, trimmed at the edge, under AppKit's drop
+  feedback.
 - A gap among the level-0 session rows, the one above the first workspace row included, drops into the root
   (`SidebarDrop.isRootGap`); workspace drags count only named workspace rows (`namedWorkspaces`), offset by the
   root block's row count for the highlight.

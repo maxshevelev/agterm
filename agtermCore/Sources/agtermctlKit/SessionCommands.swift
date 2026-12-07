@@ -18,7 +18,7 @@ struct Session: ParsableCommand {
         subcommands: [New.self, Duplicate.self, Close.self, Undo.self, Detach.self, Reattach.self, Select.self, Go.self, Rename.self, Reveal.self, Move.self, TypeText.self,
                       Split.self, Swap.self, Lead.self, Scratch.self, Focus.self, Resize.self, Copy.self, Paste.self,
                       SelectAll.self,
-                      Text.self, Status.self, Restore.self, Restart.self, FlagCommand.self, Context.self, Info.self, Tint.self,
+                      Text.self, Status.self, Restore.self, Restart.self, FlagCommand.self, Context.self, Info.self, ProgressCommand.self, Tint.self,
                       Seen.self, Search.self, Background.self, Overlay.self, Hud.self, Wait.self,
                       Collapse.self, Expand.self, Convert.self]
     )
@@ -605,8 +605,8 @@ struct Session: ParsableCommand {
 
         struct Open: RequestCommand {
             static let configuration = CommandConfiguration(
-                abstract: "Open an overlay running COMMAND (it closes when COMMAND exits), or showing a page with --html, --url, --image, --markdown or --text.")
-            @Argument(help: "Program to run in the overlay (e.g. revdiff); omit with --html, --url, --image, --markdown or --text.") var command: String?
+                abstract: "Open an overlay running COMMAND (it closes when COMMAND exits), or showing a page with --html, --url, --image, --markdown, --text or --pdf.")
+            @Argument(help: "Program to run in the overlay (e.g. revdiff); omit with --html, --url, --image, --markdown, --text or --pdf.") var command: String?
             @Option(name: .long, help: "Show this local HTML file instead of running COMMAND.") var html: String?
             @Option(name: .long, help: """
                 Show this http or https URL instead of running COMMAND; links to its own origin load in place. \
@@ -628,6 +628,11 @@ struct Session: ParsableCommand {
                 highlighted when its language is known; FILE is taken literally, never as path:line.
                 """)
             var text: String?
+            @Option(name: .long, help: """
+                Show this .pdf file in a PDF viewer instead of running COMMAND; the document runs no script and opens \
+                no link without a confirmation.
+                """)
+            var pdf: String?
             @Option(name: .long, help: "With --text, open scrolled to line N (from 1) and mark it.") var line: Int?
             @Option(name: .long, help: """
                 With --text, show only the file's last N lines (1...\(TextPage.maxTail)), read from its end so a log of any \
@@ -645,6 +650,11 @@ struct Session: ParsableCommand {
                 """)
             var navigation = false
             @Flag(name: .customLong("js"), help: "With --html or --url, let the page run its own JavaScript (off by default).") var javascript = false
+            @Flag(name: .customLong("accept-files"), help: """
+                With --html and --js, give the page the paths of files, or an image offered alone, dropped or pasted on it \
+                (an `agterm:files` event), never their contents.
+                """)
+            var acceptFiles = false
             @Flag(name: .long, help: """
                 With --html, or --url on 127.0.0.1, ::1 or localhost, show the page without agterm's strip naming it; \
                 ⌘W or session overlay close closes it.
@@ -697,12 +707,18 @@ struct Session: ParsableCommand {
                 }
             }
 
+            private func validateAcceptFiles() throws {
+                guard acceptFiles else { return }
+                if html == nil { throw ValidationError("--accept-files requires --html") }
+                if !javascript { throw ValidationError("--accept-files requires --js") }
+            }
+
             private var rowFlag: String? { companion ? "--companion" : page ? "--page" : nil }
 
             // the app opens a page path in its own process, where a `<(...)` path names its own descriptor;
             // matched as typed, so parsing never touches the caller's filesystem
             private func validateNoDescriptorPath() throws {
-                let pages = [("--html", html), ("--image", image), ("--markdown", markdown), ("--text", text)]
+                let pages = [("--html", html), ("--image", image), ("--markdown", markdown), ("--text", text), ("--pdf", pdf)]
                 for (flag, path) in pages {
                     guard let path, path.wholeMatch(of: /\/dev\/fd\/[0-9]+/) != nil else { continue }
                     let hint = flag == "--html" ? ", or use zsh =(...) with --block for self-contained HTML" : ""
@@ -720,23 +736,18 @@ struct Session: ParsableCommand {
                     throw ValidationError("\(rowFlag) is full size: it takes no --pane, --size-percent, --width or --height")
                 }
                 if block && wait { throw ValidationError("--block cannot be combined with --wait") }
-                if [command, html, url, image, markdown, text].compactMap({ $0 }).count != 1 {
-                    throw ValidationError("provide exactly one of COMMAND, --html, --url, --image, --markdown or --text")
+                if [command, html, url, image, markdown, text, pdf].compactMap({ $0 }).count != 1 {
+                    throw ValidationError("provide exactly one of COMMAND, --html, --url, --image, --markdown, --text or --pdf")
                 }
                 try validateNoDescriptorPath()
                 if line != nil, text == nil { throw ValidationError("--line requires --text") }
                 if let line, line < 1 { throw ValidationError("--line must be 1 or more") }
                 try validateLog()
-                let pageOnly = [rowFlag != nil, block, wait, navigation, javascript, chromeless, persistent, browse, cwd != nil].contains(true)
-                let pageOnlyFlags = "--companion, --page, --block, --wait, --navigation, --js, --chromeless, --persistent, --browse or --cwd"
-                if image != nil, pageOnly { throw ValidationError("--image takes no \(pageOnlyFlags)") }
-                if markdown != nil, [rowFlag != nil, block, wait, javascript, chromeless, persistent, browse, cwd != nil].contains(true) {
-                    throw ValidationError("--markdown takes no --companion, --page, --block, --wait, --js, --chromeless, --persistent, --browse or --cwd")
-                }
-                if text != nil, pageOnly { throw ValidationError("--text takes no \(pageOnlyFlags)") }
+                try validateFilePage()
                 if command == nil, wait || (url != nil && block) { throw ValidationError("a page takes no --wait, and a --url page no --block") }
                 if navigation, command != nil { throw ValidationError("--navigation requires --html, --url or --markdown") }
                 if javascript, command != nil { throw ValidationError("--js requires --html or --url") }
+                try validateAcceptFiles()
                 if chromeless, command != nil { throw ValidationError("--chromeless requires --html or a loopback --url") }
                 if chromeless, navigation { throw ValidationError("--chromeless cannot be combined with --navigation") }
                 if chromeless, browse { throw ValidationError("--chromeless cannot be combined with --browse") }
@@ -772,11 +783,13 @@ struct Session: ParsableCommand {
                                                                      color: backgroundColor,
                                                                      html: html.map(Overlay.absolutePath),
                                                                      navigation: navigation ? true : nil, url: url,
-                                                                     javascript: javascript ? true : nil, chromeless: chromeless ? true : nil, persistent: persistent ? true : nil,
+                                                                     javascript: javascript ? true : nil, acceptFiles: acceptFiles ? true : nil,
+                                                                     chromeless: chromeless ? true : nil, persistent: persistent ? true : nil,
                                                                      browse: browse ? true : nil,
                                                                      image: image.map(Overlay.absolutePath),
                                                                      markdownFile: markdown.map(Overlay.absolutePath),
-                                                                     textFile: text.map(Overlay.absolutePath), line: line,
+                                                                     textFile: text.map(Overlay.absolutePath),
+                                                                     pdf: pdf.map(Overlay.absolutePath), line: line,
                                                                      tail: tail, followFile: followFile ? true : nil))))
             }
 
@@ -937,5 +950,21 @@ extension Session {
         if let sizePercent, !(1...100).contains(sizePercent) {
             throw ValidationError("--size-percent must be between 1 and 100")
         }
+    }
+}
+
+extension Session.Overlay.Open {
+    // a page read from one local file takes none of the flags that shape an html or url page or a program
+    fileprivate func validateFilePage() throws {
+        let pageOnly = [rowFlag != nil, block, wait, navigation, javascript, acceptFiles, chromeless, persistent, browse, cwd != nil].contains(true)
+        let pageOnlyFlags = "--companion, --page, --block, --wait, --navigation, --js, --accept-files, --chromeless, --persistent, "
+            + "--browse or --cwd"
+        if image != nil, pageOnly { throw ValidationError("--image takes no \(pageOnlyFlags)") }
+        if markdown != nil, [rowFlag != nil, block, wait, javascript, acceptFiles, chromeless, persistent, browse, cwd != nil].contains(true) {
+            throw ValidationError("--markdown takes no --companion, --page, --block, --wait, --js, --accept-files, --chromeless, "
+                                  + "--persistent, --browse or --cwd")
+        }
+        if text != nil, pageOnly { throw ValidationError("--text takes no \(pageOnlyFlags)") }
+        if pdf != nil, pageOnly { throw ValidationError("--pdf takes no \(pageOnlyFlags)") }
     }
 }

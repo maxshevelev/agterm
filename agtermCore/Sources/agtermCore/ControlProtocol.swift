@@ -30,6 +30,7 @@ public enum Command: String, Codable, Sendable, CaseIterable {
     case sessionFlag = "session.flag"
     case sessionContext = "session.context"
     case sessionInfo = "session.info"
+    case sessionProgress = "session.progress"
     case sessionTint = "session.tint"
     case sessionSeen = "session.seen"
     case sessionRestore = "session.restore"
@@ -140,6 +141,8 @@ public enum Command: String, Codable, Sendable, CaseIterable {
     case askOpen = "ask.open"
     case askResult = "ask.result"
     case askCancel = "ask.cancel"
+    /// askAgent is `ask.open` for an agent's own question, its own verb so a host predating it opens nothing.
+    case askAgent = "ask.agent"
     case msgSend = "msg.send"
     case msgRead = "msg.read"
     case msgAck = "msg.ack"
@@ -165,6 +168,10 @@ public enum Command: String, Codable, Sendable, CaseIterable {
     case catalogSubscribe = "catalog.subscribe"
     /// catalogOp answers what became of an operation id, fencing one agterm-server has not seen.
     case catalogOp = "catalog.op"
+    /// questionAnswer is a phone's answer to an agent question held for its list.
+    case questionAnswer = "question.answer"
+    /// questionPresence is a phone opening or leaving a pane, which keeps that pane's agent questions in its terminal.
+    case questionPresence = "question.presence"
     case recentList = "recent.list"
     case recentOpen = "recent.open"
     case recentClear = "recent.clear"
@@ -198,7 +205,8 @@ public struct ControlArgs: Codable, Sendable, Equatable {
     public var attachPending: Bool?
     /// timeout is how many seconds an `ask.open` or `pick.open` waits for an answer before its origin cancels it.
     public var timeout: Double?
-    /// token is the offer token a `session.overlay.job.run` helper claims its job with.
+    /// token is the offer token a `session.overlay.job.run` helper claims its job with, or the token an earlier
+    /// `ask.agent` reply returned for the same call.
     public var token: String?
     /// New name for `workspace.new`/`workspace.rename`/`session.rename`; the initial `session.new` name
     /// (blank/omitted leaves the auto basename); the `theme.set` theme (omitted/empty = ghostty's built-in
@@ -359,6 +367,9 @@ public struct ControlArgs: Codable, Sendable, Equatable {
     /// app-measured WIDTH for `session.hud.open`/`.update` — a HUD is always floating, so omitting it sizes the
     /// panel from the message rather than covering its session or pane bounds, and its height is measured either way.
     public var sizePercent: Int?
+    /// percent is the `session.progress` bar value, 0...100: required by `set`, optional for `pause` and `error`,
+    /// refused by `indeterminate` and `clear`.
+    public var percent: Int?
     /// For `session.overlay.resize`, requests the full-pane (translucent, session-hidden) overlay — the way
     /// to switch a floating overlay back to full. Mutually exclusive with `sizePercent`.
     public var full: Bool?
@@ -491,6 +502,9 @@ public struct ControlArgs: Codable, Sendable, Equatable {
     public var url: String?
     /// javascript lets an `--html` or `--url` page run its own scripts (`--js`); off by default.
     public var javascript: Bool?
+    /// acceptFiles hands a `--html --js` page the paths of files dropped or pasted on it (`--accept-files`); on
+    /// `session.companion.page.attach` it says the asking Mac shows such a page.
+    public var acceptFiles: Bool?
     /// chromeless opens an `--html` page, or a `--url` page on a loopback host, with no identity strip (`--chromeless`).
     public var chromeless: Bool?
     /// persistent opens a `--url` page on the saved browser store (`--persistent`) instead of an in-memory one.
@@ -504,6 +518,8 @@ public struct ControlArgs: Codable, Sendable, Equatable {
     public var markdownFile: String?
     /// textFile is the absolute path of the file `session.overlay.open --text` shows read-only, taken literally.
     public var textFile: String?
+    /// pdf is the absolute path of the PDF file `session.overlay.open --pdf` shows in WebKit's PDF view.
+    public var pdf: String?
     /// line is the line, from 1, a `textFile` page opens scrolled to and marks.
     public var line: Int?
     /// tail makes a `textFile` page a log page showing its last N lines; followFile makes it follow the file's
@@ -527,6 +543,16 @@ public struct ControlArgs: Codable, Sendable, Equatable {
     public var parent: String?
     /// index is the companion's slot among the new parent's companions for `session.companion.move`; nil appends.
     public var index: Int?
+    /// question is the held question `question.answer` answers.
+    public var question: String?
+    /// button is the button a `question.answer` goes out with.
+    public var button: String?
+    /// selected are the choice ids a `question.answer` picks, in the question's order.
+    public var selected: [String]?
+    /// viewer is the token of one phone's open pane for `question.presence`, fresh for each open.
+    public var viewer: String?
+    /// context is an excerpt of the agent's text leading to an `ask.agent` question, shown with it in the phone list.
+    public var context: String?
 
     public init(name: String? = nil, cwd: String? = nil, targets: [String]? = nil,
                 workspace: String? = nil, workspaceName: String? = nil,
@@ -554,8 +580,9 @@ public struct ControlArgs: Codable, Sendable, Equatable {
                 light: String? = nil, dark: String? = nil,
                 close: Bool? = nil, fontSize: Double? = nil, autoSize: Bool? = nil, mru: Bool? = nil,
                 html: String? = nil, current: Bool? = nil, navigation: Bool? = nil, url: String? = nil,
-                javascript: Bool? = nil, value: String? = nil, page: String? = nil, chromeless: Bool? = nil,
-                persistent: Bool? = nil, browse: Bool? = nil, image: String? = nil, markdownFile: String? = nil, textFile: String? = nil, line: Int? = nil,
+                javascript: Bool? = nil, acceptFiles: Bool? = nil, value: String? = nil, page: String? = nil, chromeless: Bool? = nil,
+                persistent: Bool? = nil, browse: Bool? = nil, image: String? = nil, markdownFile: String? = nil, textFile: String? = nil, pdf: String? = nil,
+                line: Int? = nil,
                 tail: Int? = nil, followFile: Bool? = nil,
                 cancelButton: String? = nil, input: String? = nil,
                 placeholder: String? = nil, choices: [ControlAskChoice]? = nil, multiple: Bool? = nil,
@@ -646,6 +673,7 @@ public struct ControlArgs: Codable, Sendable, Equatable {
         self.navigation = navigation
         self.url = url
         self.javascript = javascript
+        self.acceptFiles = acceptFiles
         self.value = value
         self.page = page
         self.chromeless = chromeless
@@ -654,6 +682,7 @@ public struct ControlArgs: Codable, Sendable, Equatable {
         self.image = image
         self.markdownFile = markdownFile
         self.textFile = textFile
+        self.pdf = pdf
         self.line = line
         self.tail = tail
         self.followFile = followFile
@@ -746,6 +775,8 @@ public struct ControlResult: Codable, Sendable, Equatable {
     public var pick: ControlPickResult?
     /// ask is the current or terminal dialog outcome for ask.result.
     public var ask: ControlAskResult?
+    /// token is what a held `ask.agent` returns, which the same call's next `ask.agent` passes back.
+    public var token: String?
     /// The addressed surface's cursor position for `surface.cursor`.
     public var cursor: ControlCursor?
     /// The app serving this socket, for `version`. The same value `tree` carries.

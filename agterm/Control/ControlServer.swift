@@ -86,6 +86,12 @@ final class ControlServer {
     /// Presentation streams to attached viewers. `ControlServer+Presentation` owns the logic; the state sits
     /// here because an extension cannot hold it. Main-actor only.
     let presentationHub = PresentationHub(staleTimeout: 30)
+    /// Agents' questions held for the phone list; `ControlServer+HeldQuestions` owns the logic.
+    let heldBook = HeldQuestions()
+    var heldQuestionSweep: Task<Void, Never>?
+    /// phonePaired says whether this user has paired a phone, the only viewer an agent question is held for.
+    var phonePaired: () -> Bool = { AuthorizedPhones.anyPaired(file: HostIdentity.current().defaultKeysFile) }
+    lazy var phonePush = makePhonePush()
     var presentationStreams: [PresentationStream] = []
     lazy var mailRelay = PresentationMailRelay { [unowned self] in
         publishPresentationMail()
@@ -130,6 +136,8 @@ final class ControlServer {
     /// originEvidence is the last inventory read's evidence, which a window's new catalog starts from.
     var originEvidence: CatalogPaneEvidence?
     var originEventsWired = false
+    /// originWindows is the window list all-windows viewers were last sent, tracked from their first hello on.
+    var originWindows: [CatalogWindowEntry]?
     /// originLiveActive is whether this launch runs Live sessions, which serving a window needs; hosted tests set it.
     var originLiveActive: () -> Bool = { GhosttyApp.shared.launchRestoreMode == .live }
 
@@ -263,6 +271,8 @@ final class ControlServer {
     var remoteCompanionPause: () async -> Void = { try? await Task.sleep(for: .seconds(1)) }
     /// The last launch's reset outcome for the read-back; injectable so a hosted test stages one.
     var liveResetOutcome: () -> LiveReset.Outcome? = { GhosttyApp.shared.liveResetOutcome }
+    /// progressBarsOn is the config's `progress-style`, read per call; injectable so a hosted test turns it off.
+    var progressBarsOn: () -> Bool = { GhosttyApp.shared.progressStyle }
 
     init(library: WindowLibrary, actions: AppActions, settingsModel: SettingsModel, identity: AppIdentity,
          bundleURL: URL = Bundle.main.bundleURL,
@@ -348,6 +358,10 @@ final class ControlServer {
         }
         HtmlOverlayRegistry.shared.windowID = { [weak library] store in library?.windowID(for: store)?.uuidString }
         HtmlOverlayRegistry.shared.closePageSession = { [weak actions] store, id in actions?.closePageSession(id, in: store) ?? false }
+        HtmlOverlayFileDrop.copy = { [weak self] offer, row, viaOrigin in
+            await self?.pageFilePaths(offer, row: row, viaOrigin: viaOrigin) ?? .failure(PasteFailure("control is unavailable"))
+        }
+        HtmlOverlayFileDrop.refuse = { [weak self] reason, row in self?.reportPageFileRefusal(reason, row: row) }
     }
 
     /// The socket path the app and the CLI rendezvous on. `AGTERM_CONTROL_SOCKET` wins (tests need it —
@@ -623,12 +637,15 @@ final class ControlServer {
         // runs from a worker and never reaches the remote route below
         if request.args?.opID != nil {
             handedOff = true
-            let work: @Sendable () -> Void = {
+            // type the worker separately because swift 6.2 can import the thread block as @MainActor
+            let runOperation: @Sendable () -> Void = {
                 defer { close(conn) }
                 let response = runBlocking { await server.originOperation(request) }
                 _ = server.responseWriter(conn, response ?? ControlResponse(ok: false, error: "no operation id"))
             }
-            Self.startWorker("com.umputun.agterm.control.catalog", work)
+            let worker = Thread(block: runOperation)
+            worker.name = "com.umputun.agterm.control.catalog"
+            worker.start()
             return
         }
 
@@ -640,19 +657,23 @@ final class ControlServer {
             response = reply
         case .remote(let route):
             handedOff = true
-            let work: @Sendable () -> Void = {
+            let runRoute: @Sendable () -> Void = {
                 defer { close(conn) }
                 _ = server.responseWriter(conn, runBlocking { await server.runRemoteRoute(route) })
             }
-            Self.startWorker("com.umputun.agterm.control.remote", work)
+            let worker = Thread(block: runRoute)
+            worker.name = "com.umputun.agterm.control.remote"
+            worker.start()
             return
         case .network:
             handedOff = true
-            let work: @Sendable () -> Void = {
+            let runRequest: @Sendable () -> Void = {
                 defer { close(conn) }
                 _ = server.responseWriter(conn, runBlocking { await server.dispatch(request) })
             }
-            Self.startWorker("com.umputun.agterm.control.remote", work)
+            let worker = Thread(block: runRequest)
+            worker.name = "com.umputun.agterm.control.remote"
+            worker.start()
             return
         }
         let written = server.responseWriter(conn, response)
@@ -791,7 +812,8 @@ final class ControlServer {
                 .sessionSplit, .sessionSplitClose, .sessionSwap, .sessionLead, .sessionRestart, .sessionScratch, .sessionFocus,
                 .sessionResize, .surfaceZoom,
                 .surfaceCursor,
-                .sessionStatus, .sessionFlag, .sessionContext, .sessionInfo, .sessionTint, .workspaceTint, .sessionSeen, .sessionRestore, .notify,
+                .sessionStatus, .sessionFlag, .sessionContext, .sessionInfo, .sessionProgress, .sessionTint, .workspaceTint, .sessionSeen,
+                .sessionRestore, .notify,
                 .fontInc, .fontDec, .fontReset, .keymapReload, .keymapList, .keymapRun, .hooksReload, .hooksList, .browserClear,
                 .browserLinks,
                 .configReload, .themeSet, .themeList,
@@ -810,13 +832,13 @@ final class ControlServer {
                 .sessionDetach, .sessionReattach, .workspaceDetach, .workspaceReattach,
                 .restoreClear, .restoreCapture, .restoreMode, .zmxList, .zmxPrune, .zmxKill, .zmxKillPane, .zmxReset, .zmxTree,
                 .zmxAttach, .zmxAttachGroup, .zmxPresent, .zmxScreen, .catalogSubscribe, .catalogOp, .sessionOverlayJobRun, .sessionOverlayPageServe, .dashboard, .version, .updateCheck,
-                .recentList, .recentOpen, .recentClear, .sessionRemoteNew:
+                .recentList, .recentOpen, .recentClear, .sessionRemoteNew, .questionAnswer, .questionPresence:
             return ControlResponse(ok: false, error: "control dispatcher did not handle \(request.cmd.rawValue)")
         case .debugAppearance:
             return setDebugAppearance(args: request.args)
         case .pickOpen, .pickResult, .pickCancel:
             preconditionFailure("pick command returned nil from ControlDispatcher")
-        case .askOpen, .askResult, .askCancel:
+        case .askOpen, .askAgent, .askResult, .askCancel:
             preconditionFailure("ask command returned nil from ControlDispatcher")
         case .msgSend, .msgRead, .msgAck:
             preconditionFailure("msg command returned nil from ControlDispatcher")

@@ -127,9 +127,7 @@ private final class ProcessLink: RemotePresentationLink {
     private nonisolated static func readLines(from handle: FileHandle, wake: Pipe,
                                               deliver: @escaping @Sendable (Data) -> Void,
                                               ended: @escaping @Sendable () -> Void) {
-        // explicit @Sendable: an inferred @MainActor closure here would trip the executor assertion
-        // on this thread.
-        let work: @Sendable () -> Void = {
+        let readPipe: @Sendable () -> Void = {
             let fd = handle.fileDescriptor
             var polled = [pollfd(fd: fd, events: Int16(POLLIN), revents: 0),
                           pollfd(fd: wake.fileHandleForReading.fileDescriptor, events: Int16(POLLIN), revents: 0)]
@@ -153,7 +151,7 @@ private final class ProcessLink: RemotePresentationLink {
             try? handle.close()
             ended()
         }
-        let thread = Thread(block: work)
+        let thread = Thread(block: readPipe)
         thread.name = "com.umputun.agterm.presentation.read"
         thread.start()
     }

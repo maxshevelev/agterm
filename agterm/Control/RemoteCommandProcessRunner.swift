@@ -18,12 +18,10 @@ struct RemoteCommandProcessRunner: RemoteCommandRunner, RemoteInputCommandRunner
 
     private func launch(_ argv: [String], deadline: TimeInterval, input: URL?) async -> RemoteCommandResult {
         await withCheckedContinuation { continuation in
-            // explicit @Sendable: an inferred @MainActor closure here would trip the executor assertion
-            // on the detached thread.
-            let work: @Sendable () -> Void = {
+            let runCommand: @Sendable () -> Void = {
                 continuation.resume(returning: Self.execute(argv, deadline: deadline, input: input))
             }
-            Thread.detachNewThread(work)
+            Thread.detachNewThread(runCommand)
         }
     }
 

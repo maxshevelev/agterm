@@ -48,6 +48,7 @@ struct PaletteCatalogTests {
             "Actual Font Size",
             "Select Theme…",
             "Attach Remote…",
+            "Attach Remote Attention…",
             "Open Remote Window…",
             "Detached Sessions…",
             "New Remote Session…",
@@ -57,6 +58,7 @@ struct PaletteCatalogTests {
             "Reload Hooks",
             "Edit ghostty.conf",
             "Reload Config",
+            "Edit Remotes",
             "Delete Workspace",
             "Show Flagged Sessions",
             "Clear Flagged",
@@ -74,7 +76,7 @@ struct PaletteCatalogTests {
     }
 
     @Test func catalogHasTheExpectedStaticCommandCount() {
-        #expect(PaletteCommand.allCases.count == 66)
+        #expect(PaletteCommand.allCases.count == 68)
     }
 
     @Test func idsRoundTripThroughRawValue() {
@@ -260,8 +262,11 @@ struct PaletteCatalogTests {
         #expect(PaletteCommand.reloadHooks.title(in: Self.live) == "Reload Hooks")
         #expect(PaletteCommand.editHooks.builtinAction == nil)
         #expect(PaletteCommand.reloadHooks.builtinAction == nil)
+        #expect(PaletteCommand.editRemotes.title(in: Self.live) == "Edit Remotes")
+        #expect(PaletteCommand.editRemotes.builtinAction == nil)
         for context in [Self.live, PaletteContext()] {
             #expect(PaletteCommand.editHooks.isEnabled(in: context) == PaletteCommand.editKeymap.isEnabled(in: context))
+            #expect(PaletteCommand.editRemotes.isEnabled(in: context) == PaletteCommand.editKeymap.isEnabled(in: context))
             #expect(PaletteCommand.reloadHooks.isEnabled(in: context) == PaletteCommand.reloadKeymap.isEnabled(in: context))
         }
     }
@@ -271,6 +276,7 @@ struct PaletteCatalogTests {
         .swapPanes, .toggleScratch, .toggleOverlay, .find,
         .previousSession, .nextSession, .previousAttentionSession, .nextAttentionSession,
         .firstSession, .lastSession,
+        .editKeymap, .editHooks, .editGhosttyConfig, .editRemotes,
     ]
 
     /// needRemoteWindow act on a remote window's detached rows, which no local context has.
@@ -309,6 +315,9 @@ struct PaletteCatalogTests {
         #expect(!PaletteCommand.toggleSplit.isEnabled(in: page))
         #expect(!PaletteCommand.find.isEnabled(in: page))
         #expect(!PaletteCommand.toggleScratch.isEnabled(in: page))
+        for edit: PaletteCommand in [.editKeymap, .editHooks, .editGhosttyConfig, .editRemotes] {
+            #expect(!edit.isEnabled(in: page), "\(edit)")
+        }
         #expect(PaletteCommand.renameSession.isEnabled(in: page))
         #expect(PaletteCommand.closeSession.isEnabled(in: page))
     }
@@ -411,6 +420,17 @@ struct PaletteCatalogTests {
         #expect(PaletteCommand.attachRemote.builtinAction == .attachRemote)
     }
 
+    @Test func attachRemoteAttentionNeedsAConfiguredRemote() {
+        let none = PaletteContext(hasCurrentWorkspace: true)
+        #expect(PaletteCommand.attachRemoteAttention.isVisible(in: none), "stays listed, inert")
+        #expect(!PaletteCommand.attachRemoteAttention.isEnabled(in: none))
+        #expect(PaletteCommand.attachRemoteAttention.isEnabled(in: PaletteContext(hasCurrentWorkspace: true, hasRemotes: true)))
+        #expect(!PaletteCommand.attachRemoteAttention.isEnabled(
+            in: PaletteContext(hasCurrentWorkspace: true, hasRemotes: true, pickerActive: true)))
+        #expect(PaletteCommand.attachRemoteAttention.builtinAction == .attachRemoteAttention)
+        #expect(PaletteCommand.attachRemoteAttention.title(in: none) == "Attach Remote Attention…")
+    }
+
     @Test func openRemoteWindowNeedsAConfiguredRemoteButNoWorkspace() {
         #expect(!PaletteCommand.openRemoteWindow.isEnabled(in: PaletteContext(hasCurrentWorkspace: true)))
         #expect(PaletteCommand.openRemoteWindow.isEnabled(in: PaletteContext(hasRemotes: true)))
@@ -441,7 +461,7 @@ struct PaletteCatalogTests {
                                      hasRootWorkspace: true)
         let needWorkspace: Set<PaletteCommand> = [.renameWorkspace, .focusWorkspace, .addWorkspaceToFocus,
                                                   .previousWorkspace, .nextWorkspace, .toggleWorkspaceCollapse,
-                                                  .attachRemote, .newRemoteSession, .editFocusedWorkspaces]
+                                                  .attachRemote, .attachRemoteAttention, .newRemoteSession, .editFocusedWorkspaces]
         for command in PaletteCommand.allCases {
             #expect(command.isEnabled(in: context) == !(needWorkspace.contains(command) || Self.needRemoteWindow.contains(command)), "\(command)")
         }
@@ -559,7 +579,7 @@ struct PaletteCatalogTests {
         #expect(command.isEnabled(in: remoteContext(window: false, connected: false)))
     }
 
-    @Test(arguments: [PaletteCommand.openDirectory, .attachRemote, .newRemoteSession])
+    @Test(arguments: [PaletteCommand.openDirectory, .attachRemote, .attachRemoteAttention, .newRemoteSession])
     func aLocalOnlyActionIsDisabledInARemoteWindow(_ command: PaletteCommand) {
         #expect(!command.isEnabled(in: remoteContext(window: true, connected: true)))
         #expect(command.isEnabled(in: remoteContext(window: false, connected: false)))

@@ -24,6 +24,11 @@ public extension ControlActions {
         ControlResponse(ok: false, error: ControlActionsUnsupported.message("session.companion.page.attach"))
     }
 
+    // keeps an existing conformer's two-argument implementation answering
+    func attachCompanionPage(_ target: String?, window: String?, acceptsFiles _: Bool) -> ControlResponse {
+        attachCompanionPage(target, window: window)
+    }
+
     func duplicateAsCompanion(_: String?, window _: String?, select _: Bool) -> ControlResponse {
         ControlResponse(ok: false, error: ControlActionsUnsupported.message("session.companion.duplicate"))
     }
@@ -115,6 +120,11 @@ public extension ControlActions {
     func openAsk(_: PendingAsk, target _: String?, window _: String?,
                  placement _: ControlAskPlacement, follow _: Bool) -> ControlResponse {
         ControlResponse(ok: false, error: ControlActionsUnsupported.message("ask.open"))
+    }
+
+    func openAgentAsk(_: PendingAsk, target _: String?, window _: String?,
+                      placement _: ControlAskPlacement, token _: String?) -> ControlResponse {
+        ControlResponse(ok: false, error: ControlActionsUnsupported.message("ask.agent"))
     }
 
     func askResult(_: String, window _: String?) -> ControlResponse {
@@ -217,6 +227,8 @@ public extension ControlActions {
         ControlResponse(ok: false, error: "\(command) acts only on a remote window")
     }
 
+    var heldQuestions: HeldQuestions? { nil }
+
     func catalogOperation(_: String, sent _: CatalogPosition?, window _: String?) -> ControlResponse {
         ControlResponse(ok: false, error: "catalog.op is not served by this agterm")
     }
@@ -310,6 +322,10 @@ public extension ControlActions {
         ControlResponse(ok: false, error: "session.lead is not supported by this host")
     }
 
+    func takeSessionLead(_: String?, window _: String?, identity _: UUID) -> ControlResponse {
+        ControlResponse(ok: false, error: "session.lead by pane identity is not supported by this host")
+    }
+
     /// Not `ControlActionsUnsupported.message`, which says "on this platform": the divider exists wherever
     /// there is a sidebar, so a host refusing this has not implemented the command rather than lacking the
     /// thing it moves.
@@ -353,6 +369,10 @@ public extension ControlActions {
 
     func setSessionInfo(_: String?, window _: String?, info _: SessionInfo?) -> ControlResponse {
         ControlResponse(ok: false, error: ControlActionsUnsupported.message("session.info"))
+    }
+
+    func setSessionProgress(_: String?, window _: String?, write _: ControlProgressWrite) -> ControlResponse {
+        ControlResponse(ok: false, error: ControlActionsUnsupported.message("session.progress"))
     }
 
     func setSessionTint(_: String?, window _: String?, update _: ControlTintUpdate) -> ControlResponse {

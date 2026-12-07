@@ -56,6 +56,23 @@ struct ServerActionsRestartTests {
                                    + "/shell-integration/zsh", inheritedZdotdir: nil, shell: "/bin/zsh")
     }
 
+    @Test func aJobLeftStoppedByTheHangupIsResumedSoTheRestartNeedsNoKill() async throws {
+        let session = try newSession()
+        running(session.paneIdentity)
+        harness.actions.restartWaits.program = .seconds(120)
+        let processes = harness.processes
+        processes.ends = [SIGCONT, SIGKILL]
+        processes.onSignal = { signal in
+            if signal == SIGHUP { processes.table = [ProcessRecord(pid: 300, started: 2, group: 300, stopped: true)] }
+        }
+
+        let reply = await restart(session, command: "make test")
+
+        #expect(reply.ok, "\(reply.error ?? "")")
+        #expect(processes.signals.map(\.signal) == [SIGHUP, SIGCONT])
+        #expect(processes.signals.map(\.pids) == [[300], [300]])
+    }
+
     @Test func aCommandReplacesTheShellAfterTheOldJobIsHungUp() async throws {
         let session = try newSession()
         running(session.paneIdentity)
@@ -174,9 +191,13 @@ struct ServerActionsRestartTests {
         let session = try newSession(split: true)
         let split = try #require(session.splitPaneIdentity)
         running(split, pid: 200, job: nil)
+        session.daemonBackedPanes.insert(split)
+        let write = ControlProgressWrite(report: .update(PaneProgress(state: .set, percent: 42)), pane: .split)
+        #expect(harness.store.writeProgress(write, session: session) == .success(.split))
 
         let reply = await restart(session, command: "htop", pane: .right)
 
+        #expect(harness.store.controlTree().workspaces.flatMap(\.sessions).first { $0.id == session.id.uuidString }?.progress == nil)
         #expect(reply.result?.pane == "right")
         #expect(reply.result?.restart?.paneID == split.uuidString)
         #expect(harness.runner.launches.last?.name == ZmxSupport.daemonName(for: split))
