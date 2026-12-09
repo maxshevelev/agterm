@@ -147,6 +147,7 @@ public enum DockBounce: String, Codable, Sendable, CaseIterable {
 public enum InterfaceElement: String, Codable, Sendable, CaseIterable {
     // title bar
     case sidebarToggle
+    case backForward
     case workspaceName
     case sessionName
     case windowName
@@ -185,12 +186,15 @@ public enum InterfaceElement: String, Codable, Sendable, CaseIterable {
     }
 
     /// Whether the element starts hidden, so its toggle reads off until the user opts in.
-    public var hiddenByDefault: Bool { self == .customCommands || self == .workspaceName || self == .overlayToggle }
+    public var hiddenByDefault: Bool {
+        self == .customCommands || self == .workspaceName || self == .overlayToggle || self == .backForward
+    }
 
     /// The human-facing toggle label shown in the Interface settings tab.
     public var displayName: String {
         switch self {
         case .sidebarToggle: return "Sidebar toggle"
+        case .backForward: return "Back and forward"
         case .workspaceName: return "Workspace name"
         case .sessionName: return "Session name"
         case .windowName: return "Window name"
@@ -220,6 +224,7 @@ public enum InterfaceElement: String, Codable, Sendable, CaseIterable {
     public var help: String {
         switch self {
         case .sidebarToggle: return "Title-bar button that shows and hides the sidebar"
+        case .backForward: return "Title-bar buttons that go back and forward through the sessions visited in the window"
         case .workspaceName: return "The workspace's name before the session name in the title bar, cut to 24 characters"
         case .sessionName: return "The active session's name in the title bar"
         case .windowName: return "The window's own name in the title bar, once the window is renamed"
@@ -256,6 +261,7 @@ public enum InterfaceElement: String, Codable, Sendable, CaseIterable {
     public var symbolName: String? {
         switch self {
         case .sidebarToggle: return "sidebar.left"
+        case .backForward: return "chevron.left"
         case .workspaceName, .sessionName, .windowName, .sessionContext: return nil
         case .remoteHost: return "cloud"
         case .recentSessions: return "clock.arrow.circlepath"
@@ -549,6 +555,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
     /// Whether the first-launch pointer at the Help menu extras has been shown; nil/false = not yet.
     /// Written once, by the launch that shows it. See `FirstRunWelcome`.
     public var welcomeShown: Bool?
+    /// macIdleMinutes is how long without keyboard or mouse input this Mac counts as away for the phone, nil for no
+    /// inactivity timer; read it through `effectiveMacIdleMinutes`.
+    public var macIdleMinutes: Int?
 
     public init(fontFamily: String? = nil, fontSize: Double? = nil, theme: String? = nil,
                 darkTheme: String? = nil, followSystemAppearance: Bool? = nil,
@@ -579,7 +588,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
                 autoHideSidebarInactiveWindows: Bool? = nil, flaggedViewLayout: String? = nil,
                 linkOpenMode: String? = nil, terminalInputSource: String? = nil,
                 htmlOverlayZoom: Double? = nil, welcomeShown: Bool? = nil, sessionInfoDisplay: String? = nil,
-                sidebarDensity: String? = nil, inputSourceMode: String? = nil) {
+                sidebarDensity: String? = nil, inputSourceMode: String? = nil, macIdleMinutes: Int? = nil) {
+        self.macIdleMinutes = macIdleMinutes
         self.inputSourceMode = inputSourceMode
         self.sessionInfoDisplay = sessionInfoDisplay
         self.sidebarDensity = sidebarDensity
@@ -803,6 +813,13 @@ public struct AppSettings: Codable, Equatable, Sendable {
         guard let quickTerminalSizePercent,
               QuickTerminalMetrics.sizePercentChoices.contains(quickTerminalSizePercent) else { return nil }
         return quickTerminalSizePercent
+    }
+
+    /// effectiveMacIdleMinutes is the inactivity timer, nil for none, which a stored value outside
+    /// `MacActivity.idleChoices` also resolves to.
+    public var effectiveMacIdleMinutes: Int? {
+        guard let macIdleMinutes, MacActivity.idleChoices.contains(macIdleMinutes) else { return nil }
+        return macIdleMinutes
     }
 
     /// The resolved sidebar row-text size, clamped. The single read point.

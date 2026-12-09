@@ -309,14 +309,16 @@ the read side of `font --pane`; each omitted when that pane isn't realized. `fon
 default/left target (the main pane, or the promoted split survivor once the primary exits — the same pane
 `font --pane left` writes); only the main pane's size survives a relaunch, so the split/scratch sizes and a
 promoted survivor are live-only — read them back here rather than from the snapshot), and `surfaces` (array
-of `{id, kind, active, visible, backedByZmx?, lead?, device?, reconnect?, attachEnded?, paneID?, pendingMessages?, remote?}` where `kind` is
+of `{id, kind, active, visible, backedByZmx?, lead?, device?, reconnect?, attachEnded?, paneID?, originPaneID?, pendingMessages?, remote?}` where `kind` is
 `left`|`right`|`scratch`|`overlay`|`overlay-left`|`overlay-right`).
 Primary/split surfaces report `backedByZmx`, a Live scratch reports `true`, and other scratches and overlays omit it.
 `device` is `iphone` while a phone leads the pane, omitted for a Mac and while this Mac leads it. `paneID` is the surface's
 stable token, the value `--pane-id` takes; it follows the terminal through a swap and is omitted for an
 overlay or a pane whose surface is not created yet. In Live mode a split hidden since a relaunch reports it
 while its program runs. That id names the pane even before its surface exists: `msg` and `zmx kill --pane-id` reach it,
-and a command that needs a surface refuses it until the surface exists. `pendingMessages` counts the messages waiting in the
+and a command that needs a surface refuses it until the surface exists. `originPaneID` is, on a left or right pane
+of a session attached from another host, that host's id for the pane: its daemon in `zmx tree` is `agterm-` and that
+id lowercased without hyphens; omitted otherwise, a server window's `paneID` already being the server's. `pendingMessages` counts the messages waiting in the
 pane's [msg](#msg) mailbox and is omitted at zero. `remote` is `true` on an origin's main or split pane whose
 next overlay goes to an attached Mac (see Remote sessions), omitted otherwise; an iPhone leading the pane
 takes its next ask without it. `lead` is `leader`, `follower`
@@ -362,7 +364,8 @@ Status; no command sets it, and `session go` stays in its window either way),
 window's sidebar is currently shown — the read side of the write-only `sidebar` command, so a script
 can restore it, e.g. a tmux-style zoom that hides the sidebar and must re-show it only when it was
 visible before), `sidebarMode` (`tree` or `flagged` — the sidebar view mode, the read side of
-`sidebar mode`), `linkOpenMode` (`browser`, `overlay`, `overlay95`, `overlay75` or `overlay50`, app-wide, the read side of `browser links`),
+`sidebar mode`), `canGoBack`/`canGoForward` (whether `session go --to back|forward` has a session to go to; live,
+omitted by an agterm-server host), `linkOpenMode` (`browser`, `overlay`, `overlay95`, `overlay75` or `overlay50`, app-wide, the read side of `browser links`),
 `sidebarFlaggedLayout` (`flat`, `plain` or `tree` — how the flagged view is arranged, the read side
 of `sidebar flagged-layout`; app-wide, so every window reports the same value, under the ordinary tree
 too), `sidebarDensity` (`default` or `compact` — the sidebar row spacing, the read side of `sidebar density`;
@@ -708,13 +711,16 @@ workspace (rename, delete, select, move, collapse, expand, tint and detach) refu
 - `session rename <name> [--target] [--window W]`.
 - `session reveal [--target] [--window W]` — select the target session's focused-pane working
   directory in Finder. Errors when that directory no longer exists.
-- `session go --to next|prev|first|last|next-attention|prev-attention|N [--window W]` — move the
+- `session go --to next|prev|first|last|next-attention|prev-attention|back|forward|N [--window W]` — move the
   selection relative to the CURRENT one (no `--target`). Operates over the VISIBLE/FILTERED set: the
   flagged sessions in flagged mode, the marked workspaces' sessions while the focus filter is applied,
   else all sessions (clearing the flag / suspending the filter restores the full set). next/prev wrap around at the ends (last→first,
   first→last); first/last jump to the ends of that set; next-attention/prev-attention step only through the filtered
   sessions needing attention (status blocked/completed, plus active when the tree reports
-  `attentionIncludesActive: true`), wrapping, always within the addressed window. A number `N` selects the
+  `attentionIncludesActive: true`), wrapping, always within the addressed window. back/forward step through the
+  window's Back/Forward history (Cmd-[ / Cmd-]), skipping closed and filtered-out ones, and error
+  `no session to go back to` / `no session to go forward to` at the end; a control select adds no step of its own,
+  but the user's next move records the session it leaves, wherever it came from, and clears Forward. A number `N` selects the
   Nth session of that set in sidebar order, 1-based, sessions in a collapsed workspace included; past the end it
   errors `no session at position N: M navigable` and leaves the selection alone. Returns the newly selected id.
 - `session move <workspace> [--target] [--window W]` — relocate the session to another workspace
@@ -858,7 +864,7 @@ error keeps those names for compatibility.
   read the program from `tree`'s `foreground`/`splitForeground`. Live sessions mode, a local pane or a row of
   an agterm-server window (its server restarts it; an Ended row there takes `--command` on the left pane), or a
   session attached from another host (that host restarts it, and this pane follows the new shell; an agterm there too
-  old for it refuses), no scratch. An unresolved `--pane-id` is an error even beside `--pane`. LINE is one shell line, at most
+  old for it refuses), no scratch. A confirmed restart of a remote pane this window lays out makes this Mac its leader. An unresolved `--pane-id` is an error even beside `--pane`. LINE is one shell line, at most
   4096 bytes. Clears that pane's status, ask, HUD and pane overlay; keeps its restore pin. A
   background or disowned job of the old shell is not ended. An error naming the old shell's pid means its
   daemon kill was confirmed. If the old foreground job survives SIGKILL or the pane cannot be rebuilt, the
@@ -2069,7 +2075,7 @@ hiding under covers, and cancellation rules.
 ## quick
 
 `agtermctl quick [show|hide|toggle]` — the app's one quick terminal (a single scratch terminal in a
-floating panel at 90% of the focused screen up to 1100x700 unless Settings > Interface sets a share of its
+floating panel at 90% of the focused screen up to 1100x700 unless Settings > General sets a share of its
 own, not in the tree and owned by no window; its
 shell stays alive across hides). Errors with `no open window` when none is open, and with `pick pending`
 while a picker is up. Read its visibility back from the tree's top-level `quickVisible`.
@@ -2431,7 +2437,7 @@ Built-in action names for `map` include: `new_window`, `new_workspace`, `new_ses
 `decrease_font_size`, `reset_font_size`, `toggle_split`, `toggle_horizontal_split`, `toggle_scratch`, `toggle_sidebar`,
 `focus_workspace`, `toggle_workspace_filter`, `edit_flagged_sessions`, `edit_focused_workspaces`, `quick_terminal`,
 `session_palette`, `command_palette`, `custom_command_palette`, `dashboard`, `attach_remote`, `attach_remote_attention`, `new_remote_session`, and the navigation actions (`previous_session`, `next_session`,
-`first_session`, `last_session`, `previous_attention_session`, `next_attention_session`,
+`first_session`, `last_session`, `session_back`, `session_forward`, `previous_attention_session`, `next_attention_session`,
 `previous_window`, `next_window`, `focus_left_pane`, `focus_right_pane`, `select_theme`). Editing the keymap from a terminal: open
 `keymap.conf` in `$EDITOR`, then `agtermctl keymap reload`.
 
@@ -2878,7 +2884,8 @@ for this Mac, as a key press or click on the cover does.
 
 A pane or scratch that reconnects after its ssh dropped takes the lead back when this Mac led it at the drop and
 nobody has used it since: this Mac's lost connection still holds the lead, or another Mac took it only
-because the pane was free and nothing was typed, pasted or clicked there since. Otherwise it comes back
+because the pane was free and nothing was typed or pasted there, or clicked in a program that takes the mouse,
+since. Otherwise it comes back
 covered. A relaunch or a reopened window does the same for each pane this Mac led when it left: in an attached
 session, in a remote window, and in this Mac's own Live sessions while another Mac shows them; opening a
 window of another Mac takes the lead outright instead. Text a script
@@ -3042,7 +3049,8 @@ agterm-server host. A Mac's Settings ▸ Phones does the same.
   on stdin for the paired phone whose key line is `KEY`, or drops it with `--clear`, and prints `{"push":true|false}`.
   An unknown key or a malformed registration is refused. With a registration filed, a session that turns `blocked` or
   holds a question for the phone, while no Mac views its pane and no phone has it open, sends one alert per wait,
-  `HOST: SESSION needs you`, through the relay at `push.agterm.com`; removing the phone stops its alerts.
+  `HOST: SESSION needs you`, through the relay at `push.agterm.com`, held until neither the host nor an attached Mac
+  is in use; removing the phone stops its alerts.
 - `phone remove PHONE` deletes agterm's entry, by id or by name when no other phone has it. An open connection keeps
   running until the phone closes it, and the reply warns when the same key remains on a line agterm did not write.
 

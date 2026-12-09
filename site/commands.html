@@ -473,6 +473,7 @@
                 <span style="font-family: &quot;Fragment Mono&quot;, monospace">surfaces</span> reports its own value, its
                 <span style="font-family: &quot;Fragment Mono&quot;, monospace">paneID</span> (the stable token <span style="font-family: &quot;Fragment Mono&quot;, monospace">--pane-id</span> takes, which follows the terminal through a swap
                 and is omitted for an overlay or a pane whose surface is not created yet; in Live mode a split hidden since a relaunch reports it while its program runs), its
+                <span style="font-family: &quot;Fragment Mono&quot;, monospace">originPaneID</span> (on a left or right pane of a session attached from another host, that host's id for the pane; its daemon is <span style="font-family: &quot;Fragment Mono&quot;, monospace">agterm-</span> and that id lowercased without hyphens; omitted otherwise), its
                 <span style="font-family: &quot;Fragment Mono&quot;, monospace">pendingMessages</span> (messages waiting in the pane's <a href="#msg" style="color: #b4cdf2">msg</a> mailbox, omitted at zero), its
                 <span style="font-family: &quot;Fragment Mono&quot;, monospace">device</span> (<span style="font-family: &quot;Fragment Mono&quot;, monospace">iphone</span> while a phone leads the pane, omitted for a Mac and while this Mac leads it), its
                 <span style="font-family: &quot;Fragment Mono&quot;, monospace">remote</span> (on an origin session, true when the pane's next overlay opens on an attached Mac; an iPhone leading the pane takes its next <span style="font-family: &quot;Fragment Mono&quot;, monospace">ask</span> without it, see <a href="#remote" style="color: #b4cdf2">remote sessions</a>), and its
@@ -644,6 +645,9 @@
                 every open window; a Settings toggle with no command),
                 <span style="font-family: &quot;Fragment Mono&quot;, monospace">sidebarVisible</span>,
                 <span style="font-family: &quot;Fragment Mono&quot;, monospace">sidebarMode</span>,
+                <span style="font-family: &quot;Fragment Mono&quot;, monospace">canGoBack</span> and <span style="font-family: &quot;Fragment Mono&quot;, monospace">canGoForward</span> (whether
+                <span style="font-family: &quot;Fragment Mono&quot;, monospace">session go --to back|forward</span> has a session to go to; live, so
+                <span style="font-family: &quot;Fragment Mono&quot;, monospace">tree</span>-only, and omitted by an agterm-server host),
                 <span style="font-family: &quot;Fragment Mono&quot;, monospace">linkOpenMode</span> (<span style="font-family: &quot;Fragment Mono&quot;, monospace">browser</span>,
                 <span style="font-family: &quot;Fragment Mono&quot;, monospace">overlay</span>, <span style="font-family: &quot;Fragment Mono&quot;, monospace">overlay95</span>, <span style="font-family: &quot;Fragment Mono&quot;, monospace">overlay75</span> or
                 <span style="font-family: &quot;Fragment Mono&quot;, monospace">overlay50</span>, the read side of
@@ -1499,7 +1503,7 @@
 
             <div style="background: #212d44; border: 1px solid rgba(218, 229, 249, 0.08); border-radius: 8px; padding: 18px 20px; margin-bottom: 12px">
               <div style="font-family: &quot;Fragment Mono&quot;, monospace; font-size: 13.5px; color: #b4cdf2; line-height: 1.6; word-break: break-word">
-                agtermctl session go --to next|prev|first|last|next-attention|prev-attention|N [--window W]
+                agtermctl session go --to next|prev|first|last|next-attention|prev-attention|back|forward|N [--window W]
               </div>
               <div style="font-family: &quot;Fragment Mono&quot;, monospace; font-size: 11.5px; color: #949dac; margin-top: 6px">session.go</div>
               <p style="font-size: 15px; line-height: 1.65; color: #c8ccd4; margin: 10px 0 0">
@@ -1514,7 +1518,11 @@
                 <span style="font-family: &quot;Fragment Mono&quot;, monospace">blocked</span> or
                 <span style="font-family: &quot;Fragment Mono&quot;, monospace">completed</span>, plus <span style="font-family: &quot;Fragment Mono&quot;, monospace">active</span> when
                 <strong>Settings ▸ Agent Status ▸ Attention navigation includes active sessions</strong> is on), also wrapping,
-                always within the addressed window. A number
+                always within the addressed window.
+                <span style="font-family: &quot;Fragment Mono&quot;, monospace">back</span>/<span style="font-family: &quot;Fragment Mono&quot;, monospace">forward</span> step through the window's
+                Back/Forward history, skipping closed and filtered-out ones, and error when there is nothing to step to;
+                a control select adds no step of its own, but the user's next move records the session it leaves and
+                clears Forward. A number
                 <span style="font-family: &quot;Fragment Mono&quot;, monospace">N</span> selects the Nth session of that set in
                 sidebar order, counting from 1 and including sessions in a collapsed workspace; past the end it errors and the
                 selection stays.
@@ -1814,7 +1822,7 @@
                 <span style="font-family: &quot;Fragment Mono&quot;, monospace">splitForeground</span>. Requires Live sessions
                 mode and a local pane, or a row of an agterm-server window, which its server restarts; there an Ended row takes
                 <span style="font-family: &quot;Fragment Mono&quot;, monospace">--command</span> on the left pane. A row attached from another host is restarted there and this pane follows
-                the new shell; an agterm there too old for it refuses. The scratch terminal is refused. A pane id that does not resolve is an error even beside
+                the new shell; an agterm there too old for it refuses. On a confirmed restart of a pane this window lays out, from either kind of remote row, this Mac takes the pane's lead. The scratch terminal is refused. A pane id that does not resolve is an error even beside
                 <span style="font-family: &quot;Fragment Mono&quot;, monospace">--pane</span>.
                 <span style="font-family: &quot;Fragment Mono&quot;, monospace">LINE</span> is one shell line of at most 4096
                 bytes. The pane's status and any ask, HUD or pane overlay anchored to it are cleared; its restore pin is kept.

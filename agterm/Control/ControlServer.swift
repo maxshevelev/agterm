@@ -91,6 +91,8 @@ final class ControlServer {
     var heldQuestionSweep: Task<Void, Never>?
     /// phonePaired says whether this user has paired a phone, the only viewer an agent question is held for.
     var phonePaired: () -> Bool = { AuthorizedPhones.anyPaired(file: HostIdentity.current().defaultKeysFile) }
+    /// macActivity reads this Mac's display, lock and input state for `macInUse`.
+    var macActivity: () -> MacActivity = { ControlServer.readMacActivity() }
     lazy var phonePush = makePhonePush()
     var presentationStreams: [PresentationStream] = []
     lazy var mailRelay = PresentationMailRelay { [unowned self] in
@@ -972,7 +974,7 @@ final class ControlServer {
         guard let session = store.addSession(toWorkspace: workspaceID, cwd: cwd,
                                              command: options.command, name: options.name,
                                              wait: options.wait ?? false, at: index, select: !options.noSelect,
-                                             tint: tint) else {
+                                             tint: tint, recordsHistory: false) else {
             return ControlResponse(ok: false, error: "could not create session")
         }
         if !options.noSelect, store === library.activeStore { actions.focusActiveSession() }

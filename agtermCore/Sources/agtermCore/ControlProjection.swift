@@ -31,6 +31,9 @@ public struct ControlSurfaceNode: Codable, Sendable, Equatable {
     public let pendingMessages: Int?
     /// remote is true when this pane's next ask, overlay or page goes to an attached Mac, omitted otherwise.
     public let remote: Bool?
+    /// originPaneID is the origin's id for a left or right pane of a row attached from another host, the id its
+    /// daemon is named after there; omitted for a local pane and a server window's row.
+    public let originPaneID: String?
 
     public init(id: String, kind: String, active: Bool, visible: Bool) {
         self.init(id: id, kind: kind, active: active, visible: visible, backedByZmx: nil)
@@ -38,7 +41,7 @@ public struct ControlSurfaceNode: Codable, Sendable, Equatable {
 
     public init(id: String, kind: String, active: Bool, visible: Bool, backedByZmx: Bool?,
                 lead: ZmxLeadRole? = nil, device: String? = nil, reconnect: ControlReconnect? = nil, attachEnded: Bool? = nil,
-                paneID: String? = nil, pendingMessages: Int? = nil, remote: Bool? = nil) {
+                paneID: String? = nil, pendingMessages: Int? = nil, remote: Bool? = nil, originPaneID: String? = nil) {
         self.id = id
         self.kind = kind
         self.active = active
@@ -51,6 +54,7 @@ public struct ControlSurfaceNode: Codable, Sendable, Equatable {
         self.paneID = paneID
         self.pendingMessages = pendingMessages
         self.remote = remote
+        self.originPaneID = originPaneID
     }
 }
 
@@ -867,6 +871,11 @@ public struct ControlTree: Codable, Sendable, Equatable {
     /// snapshotUnsaved is true after this window's AppStore save fails until its next successful save,
     /// omitted otherwise. Per window, unlike `indexUnsaved`.
     public let snapshotUnsaved: Bool?
+    /// canGoBack and canGoForward say whether `session.go --to back|forward` has a reachable target in the
+    /// projected window's history. LIVE; nil from agterm-server, which serves no history navigation, and from an
+    /// older app.
+    public let canGoBack: Bool?
+    public let canGoForward: Bool?
 
     public init(workspaces: [ControlWorkspaceNode], idleMs: Int? = nil, autoFollowMs: Int? = nil,
                 attentionIncludesActive: Bool? = nil, attentionNavigationAcrossWindows: Bool? = nil,
@@ -878,8 +887,10 @@ public struct ControlTree: Codable, Sendable, Equatable {
                 dashboardFontMode: String? = nil, pickPending: String? = nil, askPending: String? = nil,
                 app: AppIdentity? = nil, liveReset: ControlLiveResetReadback? = nil,
                 indexUnsaved: Bool? = nil, snapshotUnsaved: Bool? = nil, linkOpenMode: String? = nil,
-                sidebarDensity: String? = nil) {
+                sidebarDensity: String? = nil, canGoBack: Bool? = nil, canGoForward: Bool? = nil) {
         self.workspaces = workspaces
+        self.canGoBack = canGoBack
+        self.canGoForward = canGoForward
         self.snapshotUnsaved = snapshotUnsaved
         self.sidebarDensity = sidebarDensity
         self.linkOpenMode = linkOpenMode
