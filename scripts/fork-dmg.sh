@@ -15,7 +15,7 @@
 # Signing: AGTERM_FORK_SIGN_IDENTITY (a name or SHA-1 from `security find-identity -v -p codesigning`), else the
 # keychain's "Developer ID Application" identity, else the self-signed "agterm fork signing", else ad-hoc.
 # Developer ID signs with the hardened runtime and a timestamp, then notarizes and staples the app and the DMG
-# through the `notarytool` keychain profile AGTERM_FORK_NOTARY_PROFILE (default agterm-fork-notary).
+# through the `notarytool` keychain profile AGTERM_FORK_NOTARY_PROFILE (default successor-notary).
 # A self-signed build has no hardened runtime: its library validation needs an Apple team id.
 # Any certificate gives a designated requirement of identifier + certificate, the same for every build, so macOS
 # privacy grants (Desktop, Downloads, …) survive an update and panes still running under the previous session
@@ -46,7 +46,7 @@ fi
 if [ -z "$SIGN_ID" ]; then
   SIGN_ID="$(security find-identity -v -p codesigning | awk '/"agterm fork signing"/ {print $2; exit}')"
 fi
-NOTARY_PROFILE="${AGTERM_FORK_NOTARY_PROFILE:-agterm-fork-notary}"
+NOTARY_PROFILE="${AGTERM_FORK_NOTARY_PROFILE:-successor-notary}"
 DEVELOPER_ID=0
 SIGN_FLAGS=()
 if [ -n "$SIGN_ID" ]; then
