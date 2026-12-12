@@ -13,12 +13,13 @@
 # v<x.y.z>-intel.1) and AGTERM_FORK_NOTES a Markdown file the update dialog shows.
 #
 # Signing: AGTERM_FORK_SIGN_IDENTITY (a name or SHA-1 from `security find-identity -v -p codesigning`), else the
-# self-signed "agterm fork signing" code-signing certificate when the keychain trusts it, else ad-hoc.
-# A certificate gives a designated requirement of identifier + certificate, the same for every build, so macOS
+# keychain's "Developer ID Application" identity, else the self-signed "agterm fork signing", else ad-hoc.
+# Developer ID signs with the hardened runtime and a timestamp, then notarizes and staples the app and the DMG
+# through the `notarytool` keychain profile AGTERM_FORK_NOTARY_PROFILE (default agterm-fork-notary).
+# A self-signed build has no hardened runtime: its library validation needs an Apple team id.
+# Any certificate gives a designated requirement of identifier + certificate, the same for every build, so macOS
 # privacy grants (Desktop, Downloads, …) survive an update and panes still running under the previous session
-# host keep them. An ad-hoc requirement is the binary's cdhash, which every build changes, so those panes would
-# ask again on the origin's screen. No hardened runtime: its library validation needs an Apple team id, which a
-# self-signed certificate has none of, and the fork is not notarized anyway.
+# host keep them. An ad-hoc requirement is the binary's cdhash, which every build changes.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
@@ -40,13 +41,39 @@ SPARKLE_BIN="$BUILD_DIR/DerivedData/SourcePackages/artifacts/sparkle/Sparkle/bin
 
 SIGN_ID="${AGTERM_FORK_SIGN_IDENTITY:-}"
 if [ -z "$SIGN_ID" ]; then
+  SIGN_ID="$(security find-identity -v -p codesigning | awk -F'"' '/"Developer ID Application:/ {print $2; exit}')"
+fi
+if [ -z "$SIGN_ID" ]; then
   SIGN_ID="$(security find-identity -v -p codesigning | awk '/"agterm fork signing"/ {print $2; exit}')"
 fi
+NOTARY_PROFILE="${AGTERM_FORK_NOTARY_PROFILE:-agterm-fork-notary}"
+DEVELOPER_ID=0
+SIGN_FLAGS=()
 if [ -n "$SIGN_ID" ]; then
   echo "==> signing identity: $SIGN_ID"
+  if security find-identity -v -p codesigning | grep -F "$SIGN_ID" | grep -q '"Developer ID Application:'; then
+    DEVELOPER_ID=1
+    SIGN_FLAGS=(--options runtime --timestamp)
+    # fail before the build, not after it
+    xcrun notarytool history --keychain-profile "$NOTARY_PROFILE" >/dev/null ||
+      { echo "no notarytool profile '$NOTARY_PROFILE': run xcrun notarytool store-credentials $NOTARY_PROFILE" >&2; exit 1; }
+  fi
 else
-  echo "==> WARNING: no \"agterm fork signing\" identity, building AD-HOC: privacy grants will not survive updates"
+  echo "==> WARNING: no signing identity, building AD-HOC: privacy grants will not survive updates"
 fi
+
+notarize() {
+  local path="$1" json status id
+  echo "==> notarizing $(basename "$path")"
+  json="$(xcrun notarytool submit "$path" --keychain-profile "$NOTARY_PROFILE" --wait --output-format json)"
+  status="$(printf '%s' "$json" | jq -r '.status')"
+  id="$(printf '%s' "$json" | jq -r '.id')"
+  if [ "$status" != "Accepted" ]; then
+    echo "notarization failed: status=$status" >&2
+    xcrun notarytool log "$id" --keychain-profile "$NOTARY_PROFILE" || true
+    exit 1
+  fi
+}
 
 # ── build ────────────────────────────────────────────────────────────────────
 "$ROOT/scripts/setup.sh"
@@ -73,14 +100,15 @@ gh release download "v$VERSION" --repo umputun/agterm --dir "$SERVER_DIR" \
 # TCC entitlements onto standalone executables.
 if [ -n "$SIGN_ID" ]; then
   for helper in agtermctl zmx agterm-session-host; do
-    codesign --force --sign "$SIGN_ID" "$APP/Contents/MacOS/$helper"
+    codesign --force ${SIGN_FLAGS[@]+"${SIGN_FLAGS[@]}"} --sign "$SIGN_ID" "$APP/Contents/MacOS/$helper"
   done
   sparkle="$APP/Contents/Frameworks/Sparkle.framework"
   for nested in "$sparkle/Versions/B/XPCServices/Installer.xpc" "$sparkle/Versions/B/XPCServices/Downloader.xpc" \
     "$sparkle/Versions/B/Autoupdate" "$sparkle/Versions/B/Updater.app" "$sparkle"; do
-    codesign --force --sign "$SIGN_ID" "$nested"
+    codesign --force ${SIGN_FLAGS[@]+"${SIGN_FLAGS[@]}"} --sign "$SIGN_ID" "$nested"
   done
-  codesign --force --entitlements "$ROOT/agterm/agterm.entitlements" --sign "$SIGN_ID" "$APP"
+  codesign --force ${SIGN_FLAGS[@]+"${SIGN_FLAGS[@]}"} --entitlements "$ROOT/agterm/agterm.entitlements" \
+    --sign "$SIGN_ID" "$APP"
 else
   codesign --force --entitlements "$ROOT/agterm/agterm.entitlements" --sign - "$APP"
 fi
@@ -92,6 +120,18 @@ if [ -n "$SIGN_ID" ]; then
     fi
   done
 fi
+if [ "$DEVELOPER_ID" = "1" ]; then
+  if codesign -d --entitlements - "$APP" 2>/dev/null | grep -q 'com.apple.security.cs.'; then
+    echo "the Developer ID app carries a hardened-runtime exception" >&2; exit 1
+  fi
+  ZIP="$BUILD_DIR/agterm-$VERSION-notarize.zip"
+  ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
+  notarize "$ZIP"
+  rm -f "$ZIP"
+  xcrun stapler staple "$APP"
+  xcrun stapler validate "$APP"
+  spctl -a -vv --type execute "$APP"
+fi
 
 # ── DMG ──────────────────────────────────────────────────────────────────────
 STAGING="$BUILD_DIR/dmg-staging"
@@ -101,6 +141,14 @@ ln -s /Applications "$STAGING/Applications"
 rm -f "$DMG"
 hdiutil create -volname agterm -srcfolder "$STAGING" -ov -format UDZO "$DMG"
 rm -rf "$STAGING"
+# spctl rejects hdiutil's unsigned image, so the container is signed before notarization
+if [ "$DEVELOPER_ID" = "1" ]; then
+  codesign --force --timestamp --sign "$SIGN_ID" "$DMG"
+  notarize "$DMG"
+  xcrun stapler staple "$DMG"
+  xcrun stapler validate "$DMG"
+  spctl -a -vv -t open --context context:primary-signature "$DMG"
+fi
 
 # ── Sparkle appcast ──────────────────────────────────────────────────────────
 # the signature covers the final DMG bytes
