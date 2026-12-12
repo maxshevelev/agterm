@@ -5,7 +5,12 @@
 #
 # Not scripts/release.sh: that one notarizes, builds the Linux server in Docker and publishes umputun's release.
 # Here the app carries the checksums of umputun's official agterm-server tarballs, which `agtermctl server install`
-# downloads, and the Sparkle feed stays empty (release.sh's `ARCHS=x86_64 build` keeps it so too).
+# downloads.
+#
+# Updates: the app's Sparkle feed is the fork's latest GitHub release, whose `appcast.xml` this script writes to
+# build/appcast.xml; upload it with the DMG. The DMG is EdDSA-signed with the login keychain's `agterm-fork` key,
+# whose public half is SUPublicEDKey in agterm/Info.plist. AGTERM_FORK_TAG names the release (default
+# v<x.y.z>-intel.1) and AGTERM_FORK_NOTES a Markdown file the update dialog shows.
 #
 # Signing: AGTERM_FORK_SIGN_IDENTITY (a name or SHA-1 from `security find-identity -v -p codesigning`), else the
 # self-signed "agterm fork signing" code-signing certificate when the keychain trusts it, else ad-hoc.
@@ -25,6 +30,14 @@ SUFFIX="${2:+-$2}"
 APP="$BUILD_DIR/DerivedData/Build/Products/Release/agterm.app"
 DMG="$BUILD_DIR/agterm-$VERSION$SUFFIX-x86_64.dmg"
 
+REPO="maxshevelev/agterm"
+TAG="${AGTERM_FORK_TAG:-v$VERSION-intel.1}"
+NOTES="${AGTERM_FORK_NOTES:-}"
+UPDATE_FEED="https://github.com/$REPO/releases/latest/download/appcast.xml"
+APPCAST="$BUILD_DIR/appcast.xml"
+SPARKLE_BIN="$BUILD_DIR/DerivedData/SourcePackages/artifacts/sparkle/Sparkle/bin"
+[ -z "$NOTES" ] || [ -f "$NOTES" ] || { echo "AGTERM_FORK_NOTES: no such file: $NOTES" >&2; exit 1; }
+
 SIGN_ID="${AGTERM_FORK_SIGN_IDENTITY:-}"
 if [ -z "$SIGN_ID" ]; then
   SIGN_ID="$(security find-identity -v -p codesigning | awk '/"agterm fork signing"/ {print $2; exit}')"
@@ -42,10 +55,10 @@ GIT_COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
 xcodebuild -project agterm.xcodeproj -scheme agterm -configuration Release \
   -derivedDataPath "$BUILD_DIR/DerivedData" \
   MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$VERSION" GIT_COMMIT="$GIT_COMMIT" \
-  ARCHS=x86_64 build
+  AGTERM_UPDATE_FEED="$UPDATE_FEED" ARCHS=x86_64 build
 [ -d "$APP" ] || { echo "expected app not found: $APP" >&2; exit 1; }
 FEED="$(/usr/libexec/PlistBuddy -c 'Print :SUFeedURL' "$APP/Contents/Info.plist" 2>/dev/null || true)"
-[ -z "$FEED" ] || { echo "SUFeedURL is set ($FEED): the fork must not offer umputun's arm64 updates" >&2; exit 1; }
+[ "$FEED" = "$UPDATE_FEED" ] || { echo "SUFeedURL is '$FEED', expected the fork's $UPDATE_FEED" >&2; exit 1; }
 
 # ── checksums of umputun's agterm-server tarballs ────────────────────────────
 SERVER_DIR="$(mktemp -d)"
@@ -88,5 +101,34 @@ ln -s /Applications "$STAGING/Applications"
 rm -f "$DMG"
 hdiutil create -volname agterm -srcfolder "$STAGING" -ov -format UDZO "$DMG"
 rm -rf "$STAGING"
+
+# ── Sparkle appcast ──────────────────────────────────────────────────────────
+# the signature covers the final DMG bytes
+SPARKLE_SIG="$("$SPARKLE_BIN/sign_update" --account agterm-fork "$DMG")" || { echo "sign_update failed" >&2; exit 1; }
+ED_SIG="$(sed -nE 's/.*sparkle:edSignature="([^"]+)".*/\1/p' <<<"$SPARKLE_SIG")"
+"$SPARKLE_BIN/sign_update" --account agterm-fork --verify "$DMG" "$ED_SIG"
+NOTES_MD="$([ -z "$NOTES" ] || cat "$NOTES")"
+case "$NOTES_MD" in *']]>'*) echo "the notes contain ]]>, which would end the appcast CDATA" >&2; exit 1 ;; esac
+MIN_OS="$(/usr/libexec/PlistBuddy -c 'Print LSMinimumSystemVersion' "$APP/Contents/Info.plist")"
+[[ "$MIN_OS" =~ ^[0-9]+\.[0-9]+$ ]] && MIN_OS="$MIN_OS.0"
+cat >"$APPCAST" <<EOF
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+  <channel>
+    <title>agterm (Intel fork)</title>
+    <item>
+      <title>Version $VERSION</title>
+      <pubDate>$(LC_ALL=C date -u '+%a, %d %b %Y %H:%M:%S +0000')</pubDate>
+      <sparkle:version>$VERSION</sparkle:version>
+      <sparkle:shortVersionString>$VERSION</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>$MIN_OS</sparkle:minimumSystemVersion>
+      <description sparkle:format="markdown"><![CDATA[$NOTES_MD]]></description>
+      <enclosure url="https://github.com/$REPO/releases/download/$TAG/$(basename "$DMG")" $SPARKLE_SIG type="application/octet-stream"/>
+    </item>
+  </channel>
+</rss>
+EOF
+xmllint --noout "$APPCAST"
 echo "==> $DMG"
+echo "==> $APPCAST for release $TAG"
 shasum -a 256 "$DMG"
