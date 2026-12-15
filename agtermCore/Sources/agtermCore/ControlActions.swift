@@ -41,12 +41,15 @@ public protocol ControlActions {
     /// The `session.close --undoable` forms; their defaults refuse an undoable request.
     func closeSession(_ target: String?, window: String?, undoable: Bool) -> ControlResponse
     func closeSessions(_ targets: [String], window: String?, undoable: Bool) -> ControlResponse
+    /// Resolve one local owner and compare its exact companion set before a hard close.
+    /// Refuse without changes if the owner is ambiguous or the close would finalize a companion pending undo.
+    func closeSessionChecked(_ target: UUID, window: UUID, expectCompanions: Set<UUID>) -> Result<CheckedSessionClose, CheckedSessionClose.Refusal>
     /// terminateSessions ends sessions where they run: a row attached from another host on its origin, any other
     /// row as `session.close` does. The default refuses, so a host never detaches what was asked to end.
     func terminateSessions(_ targets: [String], window: String?, undoable: Bool) -> ControlResponse
     /// undoClose undoes the pending close an undoable close answered as `undoID`; the default refuses.
     func undoClose(_ undoID: String) -> ControlResponse
-    func renameSession(_ target: String?, window: String?, name: String) -> ControlResponse
+    func renameSession(_ target: String?, window: String?, name: String) async -> ControlResponse
     func revealSession(_ target: String?, window: String?) -> ControlResponse
     func createWorkspace(window: String?, name: String?, collapsed: Bool) -> ControlResponse
     /// createWorkspace with a creation tint; the default keeps tintless hosts working and refuses a tint.
@@ -156,6 +159,8 @@ public protocol ControlActions {
     func appIdentity() -> ControlResponse
     /// `update.check` asks the app's updater to check now; a host with no updater refuses.
     func checkForUpdates() async -> ControlResponse
+    /// `remote.list` answers `remotes.conf` with this Mac's entry marked, once the pending self check settles.
+    func listRemotes() async -> ControlResponse
     func reloadGhosttyConfig() -> ControlResponse
     func sendNotification(_ target: String?, window: String?, title: String?, body: String) -> ControlResponse
     func setTheme(args: ControlArgs?) -> ControlResponse
@@ -272,7 +277,7 @@ public protocol ControlActions {
     /// openAsk lets the host resolve a validated dialog's window and session or pane anchor.
     func openAsk(_ ask: PendingAsk, target: String?, window: String?,
                  placement: ControlAskPlacement, follow: Bool) -> ControlResponse
-    /// openAgentAsk holds an agent's own question for the phone list while nobody views its pane, and opens nothing
+    /// openAgentAsk holds an agent's own question for the phone list while nobody is at a Mac, and opens nothing
     /// otherwise.
     func openAgentAsk(_ ask: PendingAsk, target: String?, window: String?,
                       placement: ControlAskPlacement, token: String?) -> ControlResponse

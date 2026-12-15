@@ -68,7 +68,6 @@ paths:
   `GhosttyConfigText` owns ghostty's quote, empty-reset and last-valid-wins rules for those keys.
   Selected rows use selection background/foreground, black/white luminance text over a background with no
   foreground, and the theme foreground for both when neither is set.
-  Tint borderless New Session through `.tint`; its label ignores foreground style.
 - Pass `theme = light:X,dark:Y` raw. The pinned libghostty supports conditional themes, but
   `set_color_scheme` does not re-resolve the theme: it changes conditional state and emits an
   unhandled soft reload. agterm must set app and surface schemes, then call `update_config`.
@@ -372,8 +371,7 @@ paths:
   runloop turn re-reading live hover state: a replacement lands after a synchronous `.set()` returns, and a
   deferred pass that captured hover instead strands the shape over live terminal.
 - Reproduce manually with stacked sessions and `printf '\033]22;crosshair\007'`. What libghostty asks for
-  is verified by eye. The divider writer is not: `SplitRatioAccessorTests` drives `mouseMoved` and asserts
-  `NSCursor.current`, so its gates are pinned and must stay that way.
+  and what the divider paints are both verified by eye.
 
 ## OSC 52 clipboard
 

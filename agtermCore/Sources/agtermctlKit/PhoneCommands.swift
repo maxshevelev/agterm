@@ -8,7 +8,7 @@ import QRCodeGenerator
 struct Phone: ParsableCommand {
     static let configuration = CommandConfiguration(
         abstract: "Phones allowed to reach this host over ssh.",
-        subcommands: [Pair.self, Redeem.self, List.self, Remove.self, Push.self]
+        subcommands: [Pair.self, Redeem.self, List.self, Remove.self, Push.self, Upgrade.self]
     )
 
     struct Pair: ParsableCommand {
@@ -21,16 +21,23 @@ struct Phone: ParsableCommand {
             answer within two minutes, or Ctrl-C declines it. Needs a terminal. Refused when sshd runs a ForceCommand for this user; a \
             ForceCommand matching only some client addresses cannot be seen here, so pair only through an sshd without one. \
             Only the sshd on the code's port is checked: any other sshd reading the same keys file must also honor the \
-            code's command and refuse it tunnels.
+            code's command and refuse it tunnels. For an ssh server other than the system one, such as Homebrew's \
+            OpenSSH, name it with --sshd and, when it runs with -f, its --sshd-config; pass --port when its port comes \
+            from -p or a ListenAddress. Pairing checks the policy of the config named, so it must be the one the \
+            listener runs, with no -o overriding it.
             """)
         @Option(help: "Address the phone dials. Default: the Tailscale name, else this host's name.") var address: String?
         @Option(help: "ssh port the phone dials. Default: the port sshd reports, else 22.") var port: Int?
+        @Option(help: "Absolute path of the sshd serving the code's port. Default: the system sshd.") var sshd: String?
+        @Option(help: "Absolute path of the config that sshd runs with. Default: that sshd's own.") var sshdConfig: String?
         @Flag(help: "Also print the code as text, for a phone without a camera; it stays in the terminal's scrollback.")
         var showCode = false
 
         func validate() throws {
-            if let port, !(1...65535).contains(port) { throw ValidationError("--port must be 1 to 65535") }
+            if let port, !PairingSshd.ports.contains(port) { throw ValidationError("--port must be 1 to 65535") }
             if let address, !PairingCode.isDialable(address) { throw ValidationError("--address must be one IP address or DNS name") }
+            if let sshd, let problem = PairingSshd.programProblem(sshd) { throw ValidationError("--sshd: \(problem)") }
+            if let sshdConfig, let problem = PairingSshd.configProblem(sshdConfig) { throw ValidationError("--sshd-config: \(problem)") }
         }
 
         func run() throws {
@@ -58,9 +65,11 @@ struct Phone: ParsableCommand {
 
         func execute(_ context: Context, output: (String) -> Void) throws {
             guard context.isTerminal() else { throw SocketClientError("phone pair asks you to confirm the phone, so it needs a terminal") }
-            let dialed = address ?? context.identity.addresses().first ?? "localhost"
-            let dialedPort = port ?? context.identity.config(address: dialed)?.ports.first ?? 22
-            let invitation = context.identity.invite(address: dialed, port: dialedPort, store: context.store,
+            var identity = context.identity
+            if sshd != nil || sshdConfig != nil { identity = identity.serving(sshd: sshd ?? "sshd", config: sshdConfig) }
+            let dialed = address ?? identity.addresses().first ?? "localhost"
+            let dialedPort = port ?? identity.config(address: dialed)?.ports.first ?? 22
+            let invitation = identity.invite(address: dialed, port: dialedPort, store: context.store,
                                                      redeemer: context.redeemer, confirm: true, now: context.now())
             guard case let .issued(code, invite) = invitation else {
                 if case .refused(let reason) = invitation { throw SocketClientError("no pairing code: \(reason)") }
@@ -399,6 +408,33 @@ extension Phone {
             } catch let refusal as PhoneKey.Refusal {
                 throw SocketClientError(refusal.message)
             } catch let failure as PhonePushBook.Failure {
+                throw SocketClientError(failure.message)
+            }
+        }
+    }
+}
+
+extension Phone {
+    struct Upgrade: ParsableCommand {
+        static let configuration = CommandConfiguration(
+            abstract: "Give a paired phone's key line the current options; run by the agterm iPhone app.",
+            discussion: "Prints changed or current. A key that is not a paired phone's is refused.",
+            shouldDisplay: false)
+        @Option(help: "The phone's public key line.") var key: String
+
+        func run() throws {
+            try execute(phones: AuthorizedPhones(file: HostIdentity.current().defaultKeysFile), output: { print($0) })
+        }
+
+        func execute(phones: AuthorizedPhones, output: (String) -> Void) throws {
+            do {
+                guard let upgrade = try phones.upgrade(try PhoneKey.parse(key)) else {
+                    throw SocketClientError("this key is not a paired phone's")
+                }
+                output(upgrade.rawValue)
+            } catch let refusal as PhoneKey.Refusal {
+                throw SocketClientError(refusal.message)
+            } catch let failure as AuthorizedPhones.Failure {
                 throw SocketClientError(failure.message)
             }
         }

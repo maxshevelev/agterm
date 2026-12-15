@@ -74,7 +74,7 @@ extension ControlServer {
     }
 
     private func catalogPageRefusal(_ page: PresentationPage, host: String) -> String? {
-        if case .url(let text) = page.source, HtmlSource.isLoopback(text) {
+        if case .url(let text) = page.source, HtmlSource.namesLoopback(text) {
             return "a page on \(host)'s loopback cannot be shown on this Mac"
         }
         // the server's page names no browser profile; the one used is this Mac's
@@ -96,11 +96,11 @@ extension ControlServer {
             store.showCatalogPageRefusal("the page cannot be reached on \(host)", inRow: rowID)
             return
         }
-        let channel = RemotePageChannel()
+        let channel = PageServeClient()
         let local = overlay.id
         replicaPages[local] = ReplicaPageRecord(session: rowID, origin: origin, channel: channel, poolUser: user, pool: pool)
         _ = HtmlOverlayRegistry.shared.page(for: overlay, store: store, backgroundColor: page.backgroundColor,
-                                            replica: Self.link(channel, ownPageCommandsLocal: true))
+                                            replica: HtmlReplicaLink.over(channel, ownPageCommandsLocal: true))
         channel.onClose = { [weak self] in
             guard let self, let holder = library.store(forSession: rowID),
                   holder.session(withID: rowID)?.htmlOverlay?.id == local else { return }

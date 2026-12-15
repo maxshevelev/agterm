@@ -47,28 +47,51 @@ const save = () => {
   try { localStorage.setItem(storeKey, JSON.stringify(Array.from(notes.entries()))); } catch (e) { /* storage is optional */ }
 };
 const clearSaved = () => {
-  try { localStorage.removeItem(storeKey); localStorage.removeItem(storeKey + ':answers'); } catch (e) { /* storage is optional */ }
+  try {
+    for (const k of [storeKey, storeKey + ':answers', storeKey + ':seeded']) localStorage.removeItem(k);
+  } catch (e) { /* storage is optional */ }
 };
 
 const agentNotes = data.agent_notes || [];
 const answers = new Map();
 const answersKey = storeKey + ':answers';
+const seededKey = storeKey + ':seeded';
 const cardOf = new Map();
 const openerOf = new Map();
 let usedCard = null;
 const spanText = (n) => (n.lines.length ? label(n.lines[0], n.lines[1]) : null);
 const isAnswer = (a) => !!a.none || a.picks.length > 0 || a.text.trim() !== '';
 const hasAnswer = (n) => answers.has(n.id) && isAnswer(answers.get(n.id));
+// ids still holding their checked options as seeded: an answer, but nothing the user entered to confirm or discard
+const seeded = new Set();
+const userAnswered = (n) => hasAnswer(n) && !seeded.has(n.id);
 const unanswered = () => agentNotes.filter((n) => n.kind === 'question' && !hasAnswer(n));
 const blocking = () => (notes.has('file') ? [] : unanswered());
 const saveAnswers = () => {
-  try { localStorage.setItem(answersKey, JSON.stringify(Array.from(answers.entries()))); } catch (e) { /* storage is optional */ }
+  try {
+    localStorage.setItem(answersKey, JSON.stringify(Array.from(answers.entries())));
+    localStorage.setItem(seededKey, JSON.stringify(Array.from(seeded)));
+  } catch (e) { /* storage is optional */ }
 };
 
+// checked options are the answer only on a first load; once anything is saved, the saved answers win,
+// so options the user cleared stay cleared across a reload
 const restoreAnswers = () => {
+  let saved = null;
+  try { saved = localStorage.getItem(answersKey); } catch (e) { /* storage is optional */ }
+  if (saved === null) {
+    for (const n of agentNotes) {
+      const picks = n.options.filter((o) => o.checked).map((o) => o.label);
+      if (!picks.length) continue;
+      answers.set(n.id, {picks, text: ''});
+      seeded.add(n.id);
+    }
+    return;
+  }
   try {
     const ids = new Set(agentNotes.map((n) => n.id));
-    for (const [k, v] of JSON.parse(localStorage.getItem(answersKey) || '[]')) if (ids.has(k)) answers.set(k, v);
+    for (const [k, v] of JSON.parse(saved)) if (ids.has(k)) answers.set(k, v);
+    for (const k of JSON.parse(localStorage.getItem(seededKey) || '[]')) if (answers.has(k)) seeded.add(k);
   } catch (e) { /* storage is optional */ }
 };
 
@@ -145,6 +168,8 @@ const buildCard = (n) => {
   const get = () => answers.get(n.id) || {picks: [], text: ''};
   const set = (patch) => {
     const next = {...get(), ...patch};
+    // committing a reply editor stores its text even when unchanged, which is not the user changing the card
+    if (JSON.stringify(next) !== JSON.stringify(get())) seeded.delete(n.id);
     if (isAnswer(next)) answers.set(n.id, next); else answers.delete(n.id);
     disarmSubmit();
     disarmCancel();
@@ -170,7 +195,7 @@ const buildCard = (n) => {
     placeholder: n.kind === 'question' ? 'your answer' : 'reply',
     value: () => get().text,
     saved: () => get().text !== '',
-    counted: () => hasAnswer(n),
+    counted: () => userAnswered(n),
     place: (ed) => { reply.replaceChildren(ed); return ed; },
     store: (v) => set(n.multi || !v.trim() ? {text: v} : {text: v, picks: []}),
     draft: (v) => showPicks(v),
@@ -304,13 +329,20 @@ const output = () => {
 };
 
 const submitBtn = document.getElementById('submit-btn');
-const submitLabel = submitBtn.innerHTML;
+const submitKey = submitBtn.querySelector('.key').outerHTML;
+const restSubmit = () => {
+  const n = blocking().length;
+  submitBtn.classList.toggle('held', n > 0);
+  submitBtn.innerHTML = '<span class="lbl">Submit</span>' + (n ? '<span class="open">' + n + '</span>' : '') + submitKey;
+  if (n) submitBtn.setAttribute('aria-label', 'Submit, ' + n + ' unanswered'); else submitBtn.removeAttribute('aria-label');
+};
 let blocked = null;
 const refuseSubmit = (open) => {
   for (const n of open) cardOf.get(n.id).classList.add('missing');
   clearTimeout(blocked);
   submitBtn.textContent = open.length + ' unanswered';
-  blocked = setTimeout(() => { blocked = null; submitBtn.innerHTML = submitLabel; }, 3000);
+  submitBtn.removeAttribute('aria-label');
+  blocked = setTimeout(() => { blocked = null; restSubmit(); }, 3000);
   const first = cardOf.get(open[0].id);
   reveal(first, 'center');
   const choice = first.querySelector('input');
@@ -319,6 +351,7 @@ const refuseSubmit = (open) => {
 // the rendered page disables Submit until its saved notes and cards are in, or an early press would submit without them
 const submit = () => {
   if (submitBtn.disabled) return;
+  disarmCancel();
   if (editing) editing.commit();
   const open = blocking();
   if (open.length) { refuseSubmit(open); return; }
@@ -332,13 +365,13 @@ const disarmSubmit = () => {
   if (!submitArmed) return;
   clearTimeout(submitArmed);
   submitArmed = null;
-  submitBtn.innerHTML = submitLabel;
+  restSubmit();
 };
 const keySubmit = () => {
   if (submitBtn.disabled) return;
   disarmCancel();
   if (blocking().length) { disarmSubmit(); submit(); return; }
-  if (submitArmed || !(notes.size + agentNotes.filter(hasAnswer).length)) { disarmSubmit(); submit(); return; }
+  if (submitArmed || !(notes.size + agentNotes.filter(userAnswered).length)) { disarmSubmit(); submit(); return; }
   clearTimeout(blocked);
   blocked = null;
   submitBtn.textContent = 'Press ⌘↵ again';
@@ -348,7 +381,7 @@ const keySubmit = () => {
 const liftRefusal = () => {
   const open = blocking();
   if (!open.length) for (const c of document.querySelectorAll('.agent-note.missing')) c.classList.remove('missing');
-  if (!blocked) return;
+  if (!blocked) { if (!submitArmed) restSubmit(); return; }
   if (open.length) {
     for (const n of open) cardOf.get(n.id).classList.add('missing');
     submitBtn.textContent = open.length + ' unanswered';
@@ -356,10 +389,11 @@ const liftRefusal = () => {
   }
   clearTimeout(blocked);
   blocked = null;
-  submitBtn.innerHTML = submitLabel;
+  restSubmit();
 };
 const cancelBtn = document.getElementById('cancel-btn');
 const cancelLabel = cancelBtn.innerHTML;
+const phone = matchMedia('(max-width: 600px) and (pointer: coarse)');
 let cancelArmed = null;
 const disarmCancel = () => {
   if (!cancelArmed) return;
@@ -367,13 +401,25 @@ const disarmCancel = () => {
   cancelArmed = null;
   cancelBtn.innerHTML = cancelLabel;
   cancelBtn.classList.remove('danger');
+  submitBtn.style.flex = submitBtn.style.minWidth = submitBtn.style.overflow = '';
+};
+// on a phone the question hides the other buttons and the two left grow to fill the bar, which slides Submit
+// over Cancel's place, so a second tap there would submit; Submit keeps the left edge it had instead
+const pinSubmit = () => {
+  const left = submitBtn.getBoundingClientRect().left;
+  const bar = submitBtn.parentElement;
+  const end = bar.getBoundingClientRect().right - parseFloat(getComputedStyle(bar).paddingRight);
+  submitBtn.style.flex = '0 0 ' + Math.max(0, end - left) + 'px';
+  submitBtn.style.minWidth = '0';
+  submitBtn.style.overflow = 'hidden';
 };
 const cancel = () => {
   disarmSubmit();
   // js dialogs are refused in the overlay, so a second click or esc confirms discarding notes
   const draft = editing && !editing.counted() && editing.ta.value.trim() ? 1 : 0;
-  const pending = notes.size + draft + agentNotes.filter(hasAnswer).length;
+  const pending = notes.size + draft + agentNotes.filter(userAnswered).length;
   if (pending && !cancelArmed) {
+    if (phone.matches) pinSubmit();
     cancelBtn.textContent = 'Discard ' + pending + (pending === 1 ? ' note?' : ' notes?');
     cancelBtn.classList.add('danger');
     cancelArmed = setTimeout(disarmCancel, 3000);
@@ -464,7 +510,9 @@ const openPick = (items, home, placeholder) => {
   filterPick('');
   tocEl.hidden = false;
   selectToc(tocHome);
-  tocQuery.focus();
+  // a touch screen would raise its keyboard over half the list, so the list takes the focus there, which also keeps
+  // a hardware keyboard's Space and Enter off a choice behind it; a typed letter moves to the search box in tocKeys
+  if (matchMedia('(pointer: coarse)').matches) tocList.focus({preventScroll: true}); else tocQuery.focus();
 };
 const closeToc = () => { tocEl.hidden = true; tocQuery.blur(); };
 const jumpPick = (it) => { closeToc(); it.go(); };
@@ -502,6 +550,10 @@ const wirePickers = () => {
 };
 // letters type into the search box, so only navigation keys are taken; editing chords like cmd-a stay
 const tocKeys = (ev) => {
+  if (ev.key.length === 1 && ev.key !== ' ' && !ev.metaKey && !ev.ctrlKey && !ev.altKey && document.activeElement !== tocQuery) {
+    tocQuery.focus();
+    return;
+  }
   const step = {ArrowDown: 1, ArrowUp: -1};
   if (ev.ctrlKey && (ev.key === 'n' || ev.key === 'p')) { ev.preventDefault(); selectToc(tocSel + (ev.key === 'n' ? 1 : -1)); return; }
   if (ev.key === 'Enter' && (ev.metaKey || ev.ctrlKey || ev.altKey)) { ev.preventDefault(); return; }

@@ -455,11 +455,11 @@ pane attached; zmx patch 0013 now holds it until that attach, and the test keeps
 - **Fix.** The page holds the counts it reports during setup and sends them after `ready`.
   `TextPageRenderingTests` pins the message order for a diff with changes, one without, and a seeded search.
 
-### `ControlServerPasteTransferTests.testARunnerFailureInsertsNothingAndSaysWhy`
+### `ControlServerPasteTransferTests.testARunnerFailureInsertsNothingAndSaysWhy` and `testAPaneCoveredDuringTheCopyInsertsNothing`
 
 - **Symptom.** `XCTAssertEqual failed: ("Optional("Last login: Mon Nov 23 17:22:29 on ttys001")") is not equal to
   ("Optional("")")`.
-- **Runs.** 45225768061 (PR #1097, job 137871811443).
+- **Runs.** 45225768061 (PR #1097, job 137871811443), the first test; 49252321075 (master), the second.
 - **Cause, demonstrated.** The pane runs `/bin/cat` through `login`, which prints `Last login` on a runner with
   no `~/.hushlogin`. The test took its screen baseline before that line arrived and compared it after the paste.
   Reproduced locally with a pane command that prints a line late while the stub runner holds the copy.
@@ -584,6 +584,18 @@ above. That it follows the drag and paste tests releasing their named pasteboard
   Back/Forward pill left the session context only an ellipsis, so the shown and hidden renders differed by 0 to 3
   pixels from run to run. Run alone it failed on the first iteration; the bare chevrons it replaced left about 20.
 - **Fix.** The compact pill halves are 20 pt wide, and the test hides Back/Forward in both renders it compares.
+
+### `PageSessionTests.aHostRestartKeepsThePageAndLoadsAgainWhatFailedMeanwhile`
+
+- **Symptom.** `Failing tests:` names it with no expectation text; under the fix's script the step prints
+  `Expectation failed: await eventually { session.pages.covering?.overlay.loadState == .loaded }` after 10.04 s.
+- **Runs.** Job in run 49341843185, the master push of #1217 (668990f8); the next master push passed. Probe run
+  49350075485 on the fix branch failed its first iteration with the message above.
+- **Cause, demonstrated.** The test's first web view load on a `macos-26` runner took 2.3 s to 16.5 s over 19 probe
+  iterations in probe run 49352228999, 4 of them past `eventually`'s default 10 s; with a 60 s cap all 19 passed. The
+  load after the host drops once took 8.3 s. On a 20-core Mac the whole test takes about 7 s.
+- **Fix.** The four waits that cover a web view load take 30 s. `scripts/test-ios.sh` runs the tests without `-quiet`
+  and keeps Swift Testing's issue lines, so a failure names its expectation.
 
 ## Cloudflare Pages preview
 

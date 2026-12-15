@@ -11,6 +11,7 @@ public enum Command: String, Codable, Sendable, CaseIterable {
     case sessionNew = "session.new"
     case sessionDuplicate = "session.duplicate"
     case sessionClose = "session.close"
+    case sessionCloseChecked = "session.close.checked"
     case sessionTerminate = "session.terminate"
     case sessionUndo = "session.undo"
     case sessionSelect = "session.select"
@@ -149,6 +150,8 @@ public enum Command: String, Codable, Sendable, CaseIterable {
     case restoreClear = "restore.clear"
     case version = "version"
     case updateCheck = "update.check"
+    /// remoteList reads `remotes.conf` and marks the entry that is this Mac.
+    case remoteList = "remote.list"
     case restoreCapture = "restore.capture"
     case restoreMode = "restore.mode"
     case zmxList = "zmx.list"
@@ -180,10 +183,8 @@ public enum Command: String, Codable, Sendable, CaseIterable {
     /// sessionOverlayPageServe is a viewer's helper claiming a handed-over page by its single-use token; after an
     /// ok reply the connection carries page channel frames.
     case sessionOverlayPageServe = "session.overlay.page.serve"
-    /// UI-TEST-ONLY: forces the app-level appearance (`light`|`dark` via `args.name`) so an XCUITest can
-    /// simulate a macOS light/dark flip; with NO name it READS the side the last config feed applied, so a
-    /// test can assert the flip drove the reload. Refused outside an XCUITest launch, and EXEMPT from the
-    /// four-point keep-in-sync: no CLI subcommand, absent from the catalog/skill.
+    /// UI-TEST-ONLY: reads the appearance side the last config feed applied. Refused outside an XCUITest
+    /// launch, and EXEMPT from the four-point keep-in-sync: no CLI subcommand, absent from the catalog/skill.
     case debugAppearance = "debug.appearance"
 }
 
@@ -219,6 +220,8 @@ public struct ControlArgs: Codable, Sendable, Equatable {
     public var targets: [String]?
     /// For `session.close`: ask for the undo grace and a `result.undoable` answer.
     public var undoable: Bool?
+    /// Required by `session.close.checked`; an empty array expects no companions.
+    public var expectCompanions: [String]?
     /// Target workspace for `session.new` (the workspace to add to) and `session.move` (the destination).
     /// Resolved by id / unique prefix / `active`, never by name — use `workspaceName` for name targeting.
     public var workspace: String?
@@ -440,7 +443,7 @@ public struct ControlArgs: Codable, Sendable, Equatable {
     /// other adds a free-form row after an `ask.open` choice list; the value is its placeholder.
     public var other: String?
     /// Target window whose tree a session/workspace/tree/font command operates on: id / prefix / `active`
-    /// (= frontmost).
+    /// (= frontmost). `session.close.checked` requires a full window UUID.
     public var window: String?
     /// width is window.resize width in points, ask.open width as an integer percent (10...100), or a floating
     /// overlay's content width in points for session.overlay.open/resize.
@@ -487,8 +490,8 @@ public struct ControlArgs: Codable, Sendable, Equatable {
     /// For `dashboard`, size the cells RELATIVE to the Settings default font size, shrinking as the grid
     /// grows so dense grids stay readable (the CLI's `--auto-size`). Mutually exclusive with `fontSize`.
     public var autoSize: Bool?
-    /// For `dashboard`, populate the grid from the target window's most-recently-used sessions (up to 9,
-    /// fewer if the window has fewer) instead of explicit ids (the CLI's `--mru`). Mutually exclusive with
+    /// mru fills a `dashboard` grid with up to 9 recent terminal sessions in the target window's navigation scope
+    /// instead of explicit ids (the CLI's `--mru`). Mutually exclusive with
     /// `targets`/`close`, composes with the font flags; resolved app-side, which needs the store's recency.
     public var mru: Bool?
     /// html is the absolute path of the page `session.overlay.open --html` shows instead of running `command`; `cwd`
@@ -586,7 +589,7 @@ public struct ControlArgs: Codable, Sendable, Equatable {
                 tail: Int? = nil, followFile: Bool? = nil,
                 cancelButton: String? = nil, input: String? = nil,
                 placeholder: String? = nil, choices: [ControlAskChoice]? = nil, multiple: Bool? = nil,
-                checked: [String]? = nil, other: String? = nil, undoable: Bool? = nil,
+                checked: [String]? = nil, other: String? = nil, undoable: Bool? = nil, expectCompanions: [String]? = nil,
                 tint: String? = nil, tintOn: [String]? = nil, recipients: [String]? = nil,
                 identity: String? = nil, ack: Bool? = nil, ids: [String]? = nil) {
         self.name = name
@@ -694,6 +697,7 @@ public struct ControlArgs: Codable, Sendable, Equatable {
         self.checked = checked
         self.other = other
         self.undoable = undoable
+        self.expectCompanions = expectCompanions
         self.recipients = recipients
         self.identity = identity
         self.ack = ack
@@ -838,6 +842,7 @@ public struct ControlResult: Codable, Sendable, Equatable {
     public var remoteGroup: ControlRemoteGroup?
     /// updates is the Sparkle schedule on `version`, omitted by a build with no update feed.
     public var updates: ControlUpdateStatus?
+    public var remotes: ControlRemoteList?
 
     public init(id: String? = nil, tree: ControlTree? = nil, text: String? = nil,
                 windows: [ControlWindowNode]? = nil, exitCode: Int? = nil, count: Int? = nil,
@@ -859,8 +864,9 @@ public struct ControlResult: Codable, Sendable, Equatable {
                 messageID: String? = nil, delivered: [String]? = nil, rejected: [MessageRejection]? = nil,
                 messages: [BusMessage]? = nil, remaining: Int? = nil, acked: [String]? = nil,
                 remoteGroup: ControlRemoteGroup? = nil, macCatalog: CatalogVersions? = nil,
-                updates: ControlUpdateStatus? = nil) {
+                updates: ControlUpdateStatus? = nil, remotes: ControlRemoteList? = nil) {
         self.updates = updates
+        self.remotes = remotes
         self.macCatalog = macCatalog
         self.messageID = messageID
         self.delivered = delivered

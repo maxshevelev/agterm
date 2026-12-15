@@ -696,9 +696,10 @@ final class ControlServer {
     /// `session.restart` waits on process exits for seconds, while the shell it starts calls this socket.
     nonisolated private static func waitsOnNetwork(_ cmd: Command) -> Bool {
         // companion creation may ssh to a remote parent's origin, which can be this Mac's own socket;
-        // update.check waits on the feed, and session.paste may copy files to an origin
-        [.zmxTree, .zmxAttach, .zmxAttachGroup, .sessionRestart, .sessionCompanionNew, .sessionCompanionDuplicate,
-         .sessionCompanionPage, .sessionRemoteNew, .windowRemoteOpen, .updateCheck, .sessionPaste].contains(cmd)
+        // update.check waits on the feed, session.paste may copy files to an origin, session.rename may wait on
+        // an origin's answer, and remote.list on a self check that runs ssh -G
+        [.zmxTree, .zmxAttach, .zmxAttachGroup, .sessionRestart, .sessionRename, .sessionCompanionNew, .sessionCompanionDuplicate,
+         .sessionCompanionPage, .sessionRemoteNew, .windowRemoteOpen, .updateCheck, .sessionPaste, .remoteList].contains(cmd)
     }
 
     // these polling reads cannot change window nodes; skip the AppKit rebuild
@@ -804,7 +805,7 @@ final class ControlServer {
             return response
         }
         switch request.cmd {
-        case .tree, .eventsRead, .sessionNew, .sessionDuplicate, .sessionSelect, .sessionGo, .sessionClose, .sessionTerminate, .sessionUndo,
+        case .tree, .eventsRead, .sessionNew, .sessionDuplicate, .sessionSelect, .sessionGo, .sessionClose, .sessionCloseChecked, .sessionTerminate, .sessionUndo,
                 .sessionRename, .sessionReveal, .sessionMove,
                 .workspaceNew, .workspaceSelect, .workspaceGo, .workspaceRename, .workspaceDelete, .workspaceMove,
                 .workspaceFocus,
@@ -833,11 +834,11 @@ final class ControlServer {
                 .windowFullscreen, .windowMinimize, .windowRemoteOpen, .windowRemoteDismiss,
                 .sessionDetach, .sessionReattach, .workspaceDetach, .workspaceReattach,
                 .restoreClear, .restoreCapture, .restoreMode, .zmxList, .zmxPrune, .zmxKill, .zmxKillPane, .zmxReset, .zmxTree,
-                .zmxAttach, .zmxAttachGroup, .zmxPresent, .zmxScreen, .catalogSubscribe, .catalogOp, .sessionOverlayJobRun, .sessionOverlayPageServe, .dashboard, .version, .updateCheck,
+                .zmxAttach, .zmxAttachGroup, .zmxPresent, .zmxScreen, .catalogSubscribe, .catalogOp, .sessionOverlayJobRun, .sessionOverlayPageServe, .dashboard, .version, .updateCheck, .remoteList,
                 .recentList, .recentOpen, .recentClear, .sessionRemoteNew, .questionAnswer, .questionPresence:
             return ControlResponse(ok: false, error: "control dispatcher did not handle \(request.cmd.rawValue)")
         case .debugAppearance:
-            return setDebugAppearance(args: request.args)
+            return debugAppearance()
         case .pickOpen, .pickResult, .pickCancel:
             preconditionFailure("pick command returned nil from ControlDispatcher")
         case .askOpen, .askAgent, .askResult, .askCancel:
@@ -849,33 +850,13 @@ final class ControlServer {
         }
     }
 
-    /// UI-TEST-ONLY seam: forces the app-level appearance so an XCUITest can simulate a macOS light/dark flip
-    /// deterministically (XCUITest has no API for it). `NSApp.appearance` moves `effectiveAppearance`, and
-    /// this arm ALSO posts `.agtermSystemAppearanceChanged` so the REAL flip path (scheme sync → debounced
-    /// zoom-preserving reload) runs end to end without waiting on KVO, which production relies on for a
-    /// genuine system flip. Refused outside an XCUITest launch, and EXEMPT from the four-point keep-in-sync
-    /// as test scaffolding — no `agtermctl` subcommand, absent from the catalog/skill. A set echoes the
-    /// effective side in `result.text`; the BARE form reads `SettingsModel.lastAppliedIsDark`, which a test
-    /// polls to prove the flip drove the reload — a suppressed flip leaves it on the old side.
-    private func setDebugAppearance(args: ControlArgs?) -> ControlResponse {
+    /// UI-TEST-ONLY seam: reads the appearance side the last config feed applied, refused outside an XCUITest
+    /// launch and EXEMPT from the four-point keep-in-sync.
+    private func debugAppearance() -> ControlResponse {
         guard ContentView.isUITestLaunch else {
             return ControlResponse(ok: false, error: "debug.appearance is a UI-test-only seam")
         }
-        guard args?.name != nil else {
-            return ControlResponse(ok: true, result: ControlResult(
-                text: settingsModel.lastAppliedIsDark ? "dark" : "light"))
-        }
-        guard let side = trimmed(args?.name), side == "light" || side == "dark" else {
-            return ControlResponse(ok: false, error: "debug.appearance requires light|dark")
-        }
-        // take the validated `side`, never re-read `currentIsDark()` — `effectiveAppearance` may not have
-        // settled right after the set (the production `SystemAppearanceObserver`'s never-re-read rule).
-        let isDark = side == "dark"
-        NSApp.appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
-        // drive the flip pipeline directly (a duplicate KVO post, if any, is same-side-suppressed).
-        NotificationCenter.default.post(name: .agtermSystemAppearanceChanged, object: nil,
-                                        userInfo: ["isDark": isDark])
-        return ControlResponse(ok: true, result: ControlResult(text: isDark ? "dark" : "light"))
+        return ControlResponse(ok: true, result: ControlResult(text: settingsModel.lastAppliedIsDark ? "dark" : "light"))
     }
 
     /// Project a window's workspace tree into the wire `ControlTree`, marking the active session and the

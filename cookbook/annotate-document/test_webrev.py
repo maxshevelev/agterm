@@ -329,6 +329,45 @@ class TestReview(unittest.TestCase):
         self.assertEqual(webrev.fit_size("a\n\nb\n"), (674, 189))
         self.assertEqual(webrev.fit_size("x" * 91 + "\n"), (935, 151))
         self.assertEqual(webrev.fit_size("x" * 250 + "\n\nend\n"), (1010, 227))
+        self.assertEqual(webrev.fit_size("a\n", []), (674, 151))
+        self.assertEqual(webrev.fit_size("a\n", [{"kind": "remark", "text": "ok"}]), (674, 211))
+
+    def test_fit_cards_cover_measured_heights(self) -> None:
+        measured = [
+            ({"kind": "remark", "text": "what a save publishes: the commit and a push"}, 51),
+            ({"kind": "question", "text": "Post this review as", "options": [{"label": "Approve"}, {"label": "Comment"}]}, 107),
+            ({"kind": "question", "text": "Post this review as", "options": [
+                {"label": "Approve"}, {"label": "Comment"}, {"label": "Request changes"},
+                {"label": "Keep as a draft, do not post"}]}, 158),
+            ({"kind": "question", "text": "Push branch x (3 commits) and open the PR?", "multi": True, "options": [
+                {"label": "Push and open the PR", "description": "publishes the branch"},
+                {"label": "Merge once CI is green", "description": "squash"}]}, 162),
+            ({"kind": "question", "text": "Merge after approving: this is a much longer card text that should wrap "
+              "onto more than one row at the fit width of sixty columns or so", "options": [
+                  {"label": "Squash and merge", "description": "3 commits, squash recommended because review fixes "
+                   "are in the branch history"}, {"label": "Don't merge"}]}, 165),
+        ]
+        for card, height in measured:
+            got = webrev.fit_cards([card], 60)
+            self.assertGreaterEqual(got, height, card["text"][:30])
+            self.assertLessEqual(got, height + 40, card["text"][:30])
+        self.assertEqual(webrev.fit_cards([], 60), 0)
+        one = webrev.fit_cards([{"kind": "remark", "text": "a"}], 60)
+        self.assertEqual(webrev.fit_cards([{"kind": "remark", "text": "a\nb\nc\nd\ne\nf\ng\nh"}], 60),
+                         one + 7 * webrev.FIT_CARD_ROW_HEIGHT)
+
+    def test_review_fit_counts_cards(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            md, notes = Path(d) / "comment.md", Path(d) / "n.json"
+            md.write_text("short note\n", encoding="utf-8")
+            notes.write_text(json.dumps([{"kind": "question", "lines": "1", "text": "post it?",
+                                          "options": [{"label": "Post"}, {"label": "Hold"}]}]), encoding="utf-8")
+            with mock.patch.dict(os.environ, {"AGTERM_SESSION_ID": "S"}), \
+                    mock.patch.object(webrev, "agtermctl", return_value=done(1, "", "boom")) as m:
+                self.assertEqual(webrev.review(md, ReviewOptions(fit=True, notes=notes)), 1)
+            args = list(m.call_args.args)
+            i = args.index("--size-percent")
+            self.assertEqual(args[i:i + 6], ["--size-percent", "95", "--width", "674", "--height", "267"])
 
     def test_review_fit_rescales_after_open(self) -> None:
         opened = done(0, json.dumps({"result": {"pageID": "P"}}))
@@ -428,7 +467,8 @@ class TestNotes(unittest.TestCase):
             {"kind": "question", "text": "cache where?", "lines": "2-3",
              "options": [{"label": "sqlite", "description": "survives restarts", "recommended": True},
                          {"label": "memory", "recommended": False}]},
-            {"kind": "question", "text": "which?", "lines": "1", "options": [{"label": "a"}, {"label": "b"}], "multi": True},
+            {"kind": "question", "text": "which?", "lines": "1", "options": [{"label": "a", "checked": True}, {"label": "b", "checked": False}],
+             "multi": True},
             {"kind": "remark", "text": "not sure about 5s", "lines": "4"},
             {"kind": "change", "text": "dropped task 4", "lines": None},
             {"kind": "question", "text": "split it?", "lines": "1-4"},
@@ -441,6 +481,7 @@ class TestNotes(unittest.TestCase):
             self.assertEqual(got[0], webrev.AgentNote("A1", "question", "cache where?", [2, 3], [
                 {"label": "sqlite", "description": "survives restarts", "recommended": True}, {"label": "memory", "description": ""}]))
             self.assertEqual((got[1].lines, got[1].multi), ([1, 1], True))
+            self.assertEqual(got[1].options, [{"label": "a", "description": "", "checked": True}, {"label": "b", "description": ""}])
             self.assertEqual((got[2].kind, got[2].lines, got[2].options, got[2].multi), ("remark", [4, 4], [], False))
             self.assertEqual((got[3].kind, got[3].lines), ("change", []))
             for src in ("a\nb\nc\nd\n", "a\nb\nc\nd"):
@@ -485,6 +526,8 @@ class TestNotes(unittest.TestCase):
             (json.dumps([{**q, "options": [{"label": "a", "recommended": "yes"}]}]), "A1: option recommended must be true or false"),
             (json.dumps([{**q, "options": [{"label": "a", "recommended": True}, {"label": "b", "recommended": True}]}]),
              "A1: only one option can be recommended"),
+            (json.dumps([{**q, "options": [{"label": "a", "checked": 1}], "multi": True}]), "A1: option checked must be true or false"),
+            (json.dumps([{**q, "options": [{"label": "a", "checked": True}]}]), "A1: checked needs multi"),
         ]
         with tempfile.TemporaryDirectory() as d:
             doc = Path(d) / "a.md"
@@ -530,9 +573,9 @@ class TestNotes(unittest.TestCase):
             self.assertEqual(webrev.main(), 0)
         self.assertEqual(m.call_args.args, (Path("a.md"), Path("out.html"), "", Path("n.json")))
         with mock.patch.object(sys, "argv", ["webrev.py", "review", "a.md", "--notes", "n.json", "--fit"]), \
-                mock.patch("sys.stderr"), mock.patch.object(webrev, "review") as m:
-            self.assertEqual(webrev.main(), 1)
-        m.assert_not_called()
+                mock.patch.object(webrev, "review", return_value=0) as m:
+            self.assertEqual(webrev.main(), 0)
+        self.assertEqual(m.call_args.args[1], ReviewOptions(fit=True, notes=Path("n.json")))
 
     def test_review_with_notes_passes_json_result(self) -> None:
         result = '{"path": "a.md", "notes": [], "replies": [{"id": "A1", "lines": "1", "picks": [], "text": "ok"}]}'

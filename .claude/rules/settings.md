@@ -112,19 +112,18 @@ paths:
   toggle filling the half-cell the Sidebar section's odd element count leaves, so an even count needs a new home
   for it; the Session info picker (`sessionInfoDisplay`, owned by [[sidebar]]) takes the section's last row.
   The tab is full at 540x750: the quick terminal's panel size moved to General's Sessions section to make room
-  for `backForward`; the tab must still fit without scrolling (`testInterfaceTabFitsWithTheHiddenByDefaultToggles`).
+  for `backForward`; the tab must still fit without scrolling.
   Notifications holds banner/badge/badge reset/attention/bounce/sound. Agent Status holds colors/shapes, sound,
   status reset, Navigation (attention-includes-active, attention-across-windows, auto-follow), and Reset,
-  and must not scroll:
-  `testAttentionIncludesActiveTogglePersists` requires Reset not to move when scrolled. Key Mapping holds the keyboard layout and its mode,
-  config directory, diagnostics, and Reload. Phones holds the paired phones, Add Phone…, Remove and the Alerts
-  inactivity timer, and must not scroll (`testPhonesInactivityTimerPersistsAndTheTabFits`).
+  and must not scroll. Key Mapping holds the keyboard layout and its mode,
+  config directory, diagnostics, and Reload. Phones holds the paired phones, Add Phone…, Remove, the non-standard ssh server
+  section and the Alerts inactivity timer, and must not scroll, the sshd fields shown included.
 - Every Settings label carries a one-line `.help` on its label `Text`, never on the control: a Toggle or
   Picker takes the trailing-label form, a slider or stepper row its own `Text`, an `InterfaceElement` its
   `help`. A button whose caption is the action gets none. A new control adds its label's help.
 - Every change that adds or moves a Settings control checks that its tab does not scroll: scroll the
-  tab's last control and require it not to move, as `assertGeneralTabFits` does, and look at the tab.
-  To capture it, have the XCUITest write `window.screenshot().pngRepresentation` to
+  tab's last control and require it not to move, and look at the tab.
+  To capture it, have a throwaway XCUITest write `window.screenshot().pngRepresentation` to
   `NSTemporaryDirectory()` and read it from
   `~/Library/Containers/com.umputun.agtermUITests.xctrunner/Data/tmp`; xcresult attachment export
   returned 60-byte stubs.
@@ -138,8 +137,7 @@ paths:
   below the 1000-line limit. The Appearance tab lives in `AppearanceSettingsView.swift` for the same reason.
 - Keep Agent Status shape pickers in a trailing-aligned 80-point column wider than the 64.5...68-point
   buttons; centered alignment leaves the cluster about 38 points inboard. Keep color wells aligned.
-  `testAgentStatusShapePickerRowLayoutAndOptions` checks picker `maxX`
-  against Sound and well alignment before/after the widest shape. Offer exactly `StatusShape.allCases`;
+  The pickers' trailing edge lines up with Sound's and the wells stay aligned at the widest shape. Offer exactly `StatusShape.allCases`;
   circle maps to nil. Use fresh non-template palette-colored `NSImage`s at
   `StatusIconView.glyphPointSize`; template/SwiftUI tint does not survive into the popup. Do not cache
   per-drag tint images. Derive both bindings from the row's `AgentStatus`. Keep display names as option
@@ -185,14 +183,12 @@ paths:
   with the restore decision), and Settings reports the reason. The requested-live latch still claims persisted daemons during fallback; only
   a deliberate `none` or `rerun` launch reaps them. Factories, control status, and reap read the immutable
   requested or active mode. Exit capture and `restore.capture` read the configured next-launch mode.
-- **Command replay is launch-scoped; capture runs at two exits and on demand.**
+- **Command replay is launch-scoped; capture runs at two exits, on demand and every 5 minutes.**
   `AppDelegate.captureForegroundCommands` runs at three points: `applicationWillTerminate` before
   `saveAllChecked()`, the LAST window's `willClose` before its surface teardown, which precedes
   `applicationWillTerminate` and is therefore the only point where a close-the-last-window exit's
-  commands are still readable, and `restore.capture` on demand, which exists for the exit that reaches
-  neither: a force quit, a crash, a hard reset, a power loss. A system shutdown/restart/logout is NOT in
-  that set — since #447 it reaches `applicationWillTerminate` like any quit — so do not re-motivate the
-  command with an OS update. The on-demand arm changes nothing else: it fills the same
+  commands are still readable, and `restore.capture` on demand. A system shutdown/restart/logout
+  reaches `applicationWillTerminate` like any quit since #447. The on-demand arm changes nothing else: it fills the same
   slots, persists through `saveAllOpenChecked`, and replay stays launch-only and one-shot.
   The two automatic exit arms run when the configured mode is `rerun` or `live`. The on-demand arm remains
   rerun-only: it refuses when `none` or `live` is configured and names that mode. Deliberately unlike a
@@ -207,8 +203,10 @@ paths:
   to 1 s each (#1042): `ZmxDaemonForeground` reads each daemon's pid from its socket (`LOCAL_PEERPID`,
   answered by the kernel while the daemon is stopped), takes its one terminal-owning child
   (`ZmxDaemonLeader`) and parses that terminal's foreground group the same way. A live hidden split is
-  captured while its backing surface exists; an ordinary or rerun hidden split remains nil. A lookup miss
-  leaves that pane unread and no other; once the deadline passes, no further pane read starts.
+  captured while its backing surface exists; an ordinary or rerun hidden split remains nil.
+  At exit a live split with no surface yet is read through its daemon too, under the autosave's directory rule, and what
+  the daemon answers outranks the pending argv, an idle shell included: that argv is from the previous run.
+  A lookup miss leaves that pane unread and no other; once the deadline passes, no further pane read starts.
   Strip login `-` before shell recognition; a known shell with only flags is idle and omitted, while
   scripts/payload args remain, including `/bin/sh <script>`.
   System shutdown, restart, and logout skip quit confirmation so `applicationWillTerminate` can capture
@@ -235,6 +233,18 @@ paths:
   Against STALE files from older builds, `loadStore` also rewrites a snapshot that carried captures on a
   mid-run reopen, and `recoverOrphanedWindows` drops captures while the sticky override still arms
   (a corrupt index must not re-execute a closed window's last command).
+- `ForegroundAutosave` fills the same slots every 5 minutes while the configured mode is `rerun` or `live`, for the exits
+  that run no code: a crash, a force quit, SIGTERM, a power loss. It has no setting, command or read-back by decision.
+  Its samples differ from the other captures because nobody is asking for them and a replay starts in the pane's directory:
+  - only a program whose kernel cwd is the directory the next launch starts the pane in is kept, compared by device and inode;
+  - the slot carries that directory (`Session.sampledDirectories`), and `savedForegroundCommand` leaves a sample out of a
+    save once the pane has moved. Writing the slot any other way drops the stamp, so exit and on-demand captures are exempt;
+  - a failed pid lookup keeps the previous sample; a shell, an unreadable argv or another directory clears it;
+  - a Live pane is read through its daemon, so a split hidden since the launch counts. With no daemon either, its waiting
+    command stays out of the file and a second crash before it is shown loses it: saved, it could replay after it already ran;
+  - under `none` only stamped slots are cleared.
+- A captured command whose directory is gone is dropped when the pane spawns (`LaunchSeedProvider`), whichever capture wrote
+  it: the pane then starts in `$HOME`. The creation command or pin still applies.
 - Restore captured argv only in `rerun` or a wrapped `live` pane, and only when basename is absent from user
   `restore-denylist.conf`, seeded with `tmux`, `screen`, and `zellij`. A control character anywhere in the
   argv also refuses, matching what `session.restore set` rejects a pin for: the line is typed, so the line
@@ -319,20 +329,19 @@ paths:
   (`settings.json`, `workspaces.json`, `windows/`) in the state directory, so an upgrading user whose
   settings predate the flag never sees it. Decide it in `agtermApp.init()`: the first launch saves its own
   window within a second of the scene appearing, which would read back as prior state.
-  `WelcomeAlert` suppresses itself under XCUITest unless `AGTERM_UITEST_SHOW_WELCOME` is set.
+  `WelcomeAlert` suppresses itself under XCUITest.
 - `flaggedViewLayout` is a raw `FlaggedViewLayout` (`flat`|`plain`|`tree`), nil for the default `flat`, resolved by
   `effectiveFlaggedViewLayout` and mirrored to `GhosttyApp.flaggedViewLayout`. App-wide, never per window.
   Every sidebar Coordinator picks it up on `.agtermAppearanceChanged`, and only one showing the flagged view
   rebuilds. The picker sits at the bottom of the General tab's Sessions section: the Interface tab is full at
   540x750. A grouped Form scrolls, so an
   overflowing tab still reports every control hittable, and its last text can sit inside the window while
-  the section's bottom inset does not; `assertGeneralTabFits` in `SettingsUITests` scrolls the tab and
-  requires the closing hint not to move.
+  the section's bottom inset does not, so check that scrolling the tab does not move the closing hint.
   The control catalog carries it as `sidebar.flagged-layout` ([[control-api]]).
 - `sidebarDensity` is a raw `SidebarDensity` (`default`|`compact`), nil for the default, resolved by
   `effectiveSidebarDensity` and mirrored to `GhosttyApp.sidebarDensity`; app-wide. `SidebarDensity` owns every
   metric it changes, and [[sidebar]] owns how a mounted outline applies them. Its picker sits under Sidebar font
-  size in Appearance, which `testSidebarDensityPickerPersistsAndTheAppearanceTabFits` keeps from scrolling.
+  size in Appearance, which must not scroll.
   The control catalog carries it as `sidebar.density`.
 - `terminalInputSource` is a macOS input source id, nil = off. `InputSourceLock` in `agtermCore` decides and
   `TerminalInputSource` is the only caller of Text Input Source selection: it selects the id while agterm
@@ -357,13 +366,21 @@ paths:
   Deliberate control exemption, like `newSessionPlacement`: no command sets or reads either.
 - `linkOpenMode` is raw `LinkOpenMode`, nil = `browser`, read through `effectiveLinkOpenMode` at each link
   click; nothing renders from it. Its picker sits in the General tab's Mouse section, and
-  `testLinkOpenModePickerPersists` runs the same fit check. The control catalog carries it as
+  the tab must not scroll. The control catalog carries it as
   `browser.links` ([[control-api]]).
 - `macIdleMinutes` is the Settings ▸ Phones inactivity timer, nil = off, read through `effectiveMacIdleMinutes`, which
   resolves any value outside `MacActivity.idleChoices` to off. Off leaves away to the lock and display sleep, since a Mac
   kept awake never sleeps its display. `ControlServer.macInUse` reads it on every check, so no mirror exists; it
   decides phone alert deferral and hold admission alike. Deliberate control exemption, like `newSessionDirectory`: no
   command sets or reads it.
+- `pairingSshd` is the Phones tab's non-standard ssh server choice (`PairingSshd`), nil or disabled for the system sshd; it stores
+  the fields as entered and `resolved` validates them, so an invalid entry shows its problem and disables Add Phone.
+  `PhonesSettings.select` takes each save through the tab's `.task(id:)`, validates it at once and drops any probe
+  still running; the probe follows once the edit settles (400 ms), so typing a port dials none of its prefixes.
+  Add Phone resolves it again (`pairing()`), so a program or config gone since the probe is refused, and the sheet
+  and its invites keep that one identity.
+  `phone pair` never reads it and takes `--sshd`/`--sshd-config` instead, so a GUI edit cannot change what a script
+  pairs through. Deliberate control exemption, like `macIdleMinutes`.
 - `htmlOverlayZoom` is the one page zoom every HTML overlay shows at, nil = 1, stepped only by the font
   commands through `SettingsModel.stepHtmlOverlayZoom`, which saves and mirrors to `HtmlOverlayRegistry`
   without `persistAndApply`: nothing else renders it, so a keypress must not broadcast an appearance change.

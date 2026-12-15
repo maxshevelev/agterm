@@ -195,7 +195,7 @@ public final class AppStore {
     /// Where agents' questions wait for the phone list, one book per host like the hub; nil keeps them off the list.
     @ObservationIgnored public var heldQuestions: HeldQuestions?
     /// mayHoldQuestion says whether a pane's agent question may wait for the list: a phone that takes list questions
-    /// is paired and nobody views the pane. The host answers false when it cannot tell.
+    /// is paired and nobody is at a Mac or attached to the pane. The host answers false when it cannot tell.
     @ObservationIgnored public var mayHoldQuestion: ((Session, UUID) -> Bool)?
     /// Where this host's waiting sessions alert the paired phones, one per host like the held book; nil sends nothing.
     @ObservationIgnored public var phonePush: PhonePush?
@@ -509,8 +509,31 @@ public final class AppStore {
     /// returns the Recent Closed entry written for it, if any.
     @discardableResult
     public func closeSession(_ sessionID: UUID, alreadyFinalized: UUID? = nil) -> UUID? {
+        closeSessionGroup(sessionID, companions: companions(of: sessionID), alreadyFinalized: alreadyFinalized)
+    }
+
+    /// The check and hard close use the same group without yielding the store's actor.
+    public func closeSessionChecked(_ sessionID: UUID, expectCompanions: Set<UUID>) -> Result<CheckedSessionClose, CheckedSessionClose.Refusal> {
+        guard !isRemoteWindow else { return .failure(.remoteSession) }
+        guard let session = session(withID: sessionID) else { return .failure(.missingSession) }
+        let liveSessions = workspaces.lazy.flatMap(\.sessions)
+        let companions = Array(liveSessions.filter { $0.parentID == sessionID })
+        guard session.remoteHost == nil, companions.allSatisfy({ $0.remoteHost == nil }) else { return .failure(.remoteSession) }
+        let companionIDs = companions.map(\.id)
+        guard Set(companionIDs) == expectCompanions else { return .failure(.companionsChanged) }
+        let closing = [sessionID] + companionIDs
+        let closingIDs = Set(closing)
+        let liveMatches = liveSessions.filter { closingIDs.contains($0.id) }
+        guard liveMatches.count == closingIDs.count, pendingHeldSessionIDs().isDisjoint(with: closingIDs) else {
+            return .failure(.ambiguousSession)
+        }
+        guard parkedCompanions(of: closingIDs).isEmpty else { return .failure(.parkedCompanions) }
+        let recent = closeSessionGroup(sessionID, companions: companions, alreadyFinalized: nil)
+        return .success(CheckedSessionClose(closed: closing, recent: recent))
+    }
+
+    private func closeSessionGroup(_ sessionID: UUID, companions: [Session], alreadyFinalized: UUID?) -> UUID? {
         // a parent closes with its companions; one Recent Closed entry carries the whole group
-        let companions = companions(of: sessionID)
         // recorded before the companions close, which takes a page companion's page with it
         let recorded = companions.filter(\.isPersistable).map(sessionSnapshot)
         for companion in companions.reversed() {

@@ -40,6 +40,9 @@ paths:
   Eugene.
   An entry without `relatedCoalitionPIDs` right after a run can be transient; check again after a minute
   before acting, and report it to Eugene if it persists.
+  If a stopped Debug instance this session started still shows `exited-with-subordinates` with no live process,
+  check its `loadedJobs` for `com.umputun.agterm.debug.session-host.*`.
+  If `launchctl list` shows no PID for that exact label, run `launchctl remove <label>`.
 - Debug Swift code lives in `agterm.debug.dylib`; inspect it or object files, not the stub executable.
 - For throwaway launch-time probes, append to a temp file. `NSLog` from `open -n` is unreliable; production
   logging uses `os.Logger`.
@@ -55,6 +58,11 @@ paths:
 - `make deploy` copies Release to `~/Applications`, whose app, PATH CLI, and installed hooks shadow Debug.
   Test fresh CLI/hooks with the Debug binary or redeploy and reinstall them. Debug uses
   `com.umputun.agterm.debug`, distinct from Release.
+- `make deploy` signs with the keychain's Developer ID through `scripts/sign.sh`, as `release.sh` does, and installs
+  ad-hoc without one. The Accessibility and Screen Recording grants a released build earned require that team
+  signature, so an ad-hoc deploy fails them with `Failed to match existing code requirement` though the toggles
+  show on. tccd checks the bundle on disk, so a signed redeploy satisfies them at once, with no relaunch.
+  A signed deploy needs Apple's timestamp server; unreachable, signing fails before the installed app is touched.
 - A Debug build launched with `AGTERM_STATE_DIR` unset or empty adopts
   `~/Library/Application Support/agterm-debug` (`DebugStateDirectory`), exporting it so its shells and
   their `agtermctl` resolve the same socket. A non-empty value always wins, the live directory included.
@@ -84,8 +92,22 @@ paths:
   and `-allowProvisioningUpdates`, export with method `release-testing`, `-allowProvisioningUpdates` and
   `-allowProvisioningDeviceRegistration`, then `xcrun devicectl device install app`.
   It covers push alerts too: the relay enrolls ad-hoc builds (category 5, `push-relay/src/index.js`).
+  Pass `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` on the archive so `devicectl device info apps` shows
+  which build the phone runs.
+  When the command-line export fails with `No Accounts` (DVTDeveloperAccountManager logs `missing Xcode-Username`)
+  while Xcode ▸ Settings ▸ Accounts shows the team, `open -a Xcode <archive>` and Eugene exports it from
+  Organizer ▸ Distribute App ▸ Release Testing; install that .ipa.
+  The archive's own .app is development-signed (`aps-environment` development), which the push relay rejects.
   An "Unable to Verify App" that a retry does not clear was once a stuck Secure Enclave attestation,
   fixed by restarting the phone.
+- A TestFlight upload (`-exportArchive` with method `app-store-connect`, destination `upload`) runs with
+  `PATH=/usr/bin:/bin:/usr/sbin:/sbin`: Homebrew's `rsync` earlier in PATH fails the export with `Copy failed`.
+  `Failed to Use Accounts` with Xcode ▸ Settings ▸ Accounts signed in means the command line sees no account
+  (`DVTDeveloperAccountManagerAppleIDLists` empty): `open -a Xcode <archive>` and Eugene uploads from
+  Organizer ▸ Distribute App ▸ App Store Connect.
+  An export with `testFlightInternalTestingOnly` true yields an `INTERNAL_ONLY` build that App Store Connect never lets
+  into an external group; an external-tester build exports with it false, and invites go out only after Test
+  Information is filled and the build passes Beta App Review.
 - The phone pairs with a Debug instance through a private sshd: a `/tmp` fixture with its own host key and
   `AuthorizedKeysFile`, `SetEnv AGTERM_STATE_DIR=<state> AGTERM_SSH_FIXTURE=<fixture>`, listening on loopback
   and the LAN address on port 2422 (Docker holds 2222).

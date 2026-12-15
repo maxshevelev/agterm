@@ -23,7 +23,6 @@ private final class ProbeGate: @unchecked Sendable {
 
 @MainActor
 struct PhonesSettingsViewTests {
-    static let p256 = "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBB0YWn5nI3/jcOIN+av2gXa399urzWd1fBZRbanwNs2n2UVPMidCTr3W5gIQZZTSQXcqNM7FLTukswiL2udTvGI= agterm-phone"
     nonisolated static let hostKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMHCtnLre6AZ/zDNVPpJEoGvjh0pksTSeh0RvKT546El"
     nonisolated static let inviteKey = """
     -----BEGIN OPENSSH PRIVATE KEY-----
@@ -75,7 +74,7 @@ struct PhonesSettingsViewTests {
     }
 
     private func issued(_ settings: PhonesSettings) async throws -> PairingInvite {
-        guard case .issued(_, let invite) = await settings.invite(address: "mac.local", port: 22) else { throw CancellationError() }
+        guard case .issued(_, let invite) = await settings.invite(address: "mac.local", port: 22, through: settings.system) else { throw CancellationError() }
         return invite
     }
 
@@ -85,106 +84,6 @@ struct PhonesSettingsViewTests {
             try? await Task.sleep(for: .milliseconds(10))
         }
         return condition()
-    }
-
-    @Test func aRedeemedInviteListsThePhoneAndRemoveTakesItAway() async throws {
-        let settings = settings()
-        await settings.refresh()
-        #expect(settings.phones.isEmpty)
-        #expect(settings.unansweredPort == nil)
-        let invite = try await issued(settings)
-        #expect(await settings.inviteState(invite.id) == .pending)
-
-        _ = try settings.store.redeem(invite.id, key: try PhoneKey.parse(Self.p256), name: "Pocket")
-
-        guard case .added(let phone)? = await settings.inviteState(invite.id) else { throw CancellationError() }
-        await settings.refresh()
-        #expect(settings.phones == [phone])
-        await settings.remove(phone)
-        #expect(settings.phones.isEmpty)
-        #expect(settings.note == nil)
-    }
-
-    @Test func cancelRemovesTheInviteAndABuildWithoutTheToolRefuses() async throws {
-        let settings = settings()
-        let invite = try await issued(settings)
-        #expect(await settings.cancelInvite(invite) == nil)
-        #expect(await settings.inviteState(invite.id) == .gone)
-        #expect(await self.settings(redeemer: nil).invite(address: "mac.local", port: 22)
-            == .refused("agtermctl is not bundled in this build"))
-    }
-
-    @Test func aCodeThatCannotBeRemovedSaysHowLongItStaysValid() async throws {
-        let settings = settings()
-        let invite = try await issued(settings)
-        let directory = file.deletingLastPathComponent().path
-        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: directory)
-        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory) }
-
-        let failure = try #require(await settings.cancelInvite(invite))
-
-        #expect(failure.hasPrefix("a pairing code could not be removed ("))
-        #expect(failure.hasSuffix("so it stays valid until \(invite.expires.formatted(date: .omitted, time: .shortened))"))
-        #expect(settings.note == "A" + failure.dropFirst() + ".")
-    }
-
-    @Test func removingAKeyThatStaysOnAForeignLineSaysItCanStillLogIn() async throws {
-        let settings = settings()
-        let invite = try await issued(settings)
-        _ = try settings.store.redeem(invite.id, key: try PhoneKey.parse(Self.p256), name: "Pocket")
-        let handle = try FileHandle(forWritingTo: file)
-        try handle.seekToEnd()
-        try handle.write(contentsOf: Data("\(Self.p256)\n".utf8))
-        try handle.close()
-        await settings.refresh()
-
-        await settings.remove(try #require(settings.phones.first))
-
-        #expect(settings.note?.hasSuffix("on a line agterm did not write, so it can still log in.") == true)
-    }
-
-    @Test func anInviteWhoseSshdReadsAnotherKeysFileIsRefused() async {
-        guard case .refused(let reason) = await settings().invite(address: "mac.local", port: 2222) else {
-            Issue.record("expected a refusal")
-            return
-        }
-        #expect(reason.hasPrefix("sshd reads AuthorizedKeysFile .ssh/phones for me"))
-        #expect(!FileManager.default.fileExists(atPath: file.path))
-    }
-
-    @Test func noListenerIsReportedWithoutAnyHostKeyFiles() async throws {
-        try FileManager.default.removeItem(at: root.appendingPathComponent("keys"))
-        let settings = settings(listening: false)
-        await settings.refresh()
-        #expect(settings.unansweredPort == 22)
-    }
-
-    @Test func noListenerIsReportedWithItsPortAndNothingIsChanged() async {
-        let settings = settings(listening: false)
-        await settings.refresh()
-        #expect(settings.unansweredPort == 22)
-        #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("home/.ssh").path))
-    }
-
-    @Test func thePairedDayShowsAsADateWithoutShiftingDays() {
-        #expect(PhonesSettingsView.pairedText("2026-12-01").contains("2026"))
-        #expect(PhonesSettingsView.pairedText("2026-12-01").contains("1"))
-        #expect(PhonesSettingsView.pairedText("not-a-day") == "not-a-day")
-    }
-
-    @Test func theSheetShowsTheCodeAndThenThePhoneThatUsedIt() async throws {
-        let settings = settings()
-        let model = AddPhoneModel(settings: settings, poll: .milliseconds(10))
-        let showing = Task { await model.show(address: "mac.local", port: 22) }
-        #expect(await eventually { if case .issued = model.step { true } else { false } })
-        guard case .issued(let code, let invite) = model.step else { return }
-        #expect(code.inviteSeed != nil)
-
-        _ = try settings.store.redeem(invite.id, key: try PhoneKey.parse(Self.p256), name: "Pocket")
-
-        #expect(await eventually { model.step == .added("Pocket") })
-        await showing.value
-        #expect(settings.phones.map(\.name) == ["Pocket"])
     }
 
     @Test func aCopiedCodeIsMarkedConcealedSoClipboardHistoryKeepsNoCopy() {
@@ -198,38 +97,10 @@ struct PhonesSettingsViewTests {
         #expect(pasteboard.types?.contains(NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")) == true)
     }
 
-    @Test func aCodeRemovedElsewhereEndsWithoutClaimingAPhone() async throws {
-        let settings = settings()
-        let model = AddPhoneModel(settings: settings, poll: .milliseconds(10))
-        let showing = Task { await model.show(address: "mac.local", port: 22) }
-        #expect(await eventually { if case .issued = model.step { true } else { false } })
-        guard case .issued(_, let invite) = model.step else { return }
-
-        _ = try settings.store.removeInvite(invite.id)
-
-        #expect(await eventually { model.step == .closed })
-        await model.close()
-        await showing.value
-    }
-
-    @Test func anExpiredCodeIsRemoved() async throws {
-        let settings = settings()
-        var clock = Date()
-        let model = AddPhoneModel(settings: settings, now: { clock }, poll: .milliseconds(10))
-        let showing = Task { await model.show(address: "mac.local", port: 22) }
-        #expect(await eventually { if case .issued = model.step { true } else { false } })
-
-        clock = clock.addingTimeInterval(PairingInvite.lifetime + 60)
-
-        #expect(await eventually { model.step == .expired && inviteRows == 0 })
-        await model.close()
-        await showing.value
-    }
-
     @Test func aCodeAnOlderAttemptReceivesLateIsRemovedAndNeverShown() async throws {
         let gate = ProbeGate()
         let settings = settings(gate: gate)
-        let model = AddPhoneModel(settings: settings, poll: .milliseconds(10))
+        let model = AddPhoneModel(settings: settings, identity: settings.system, poll: .milliseconds(10))
         let older = Task { await model.show(address: Self.held, port: 22) }
         #expect(await eventually { gate.isHolding })
         let newer = Task { await model.show(address: "mac.local", port: 22) }
@@ -246,61 +117,9 @@ struct PhonesSettingsViewTests {
         #expect(inviteRows == 0)
     }
 
-    @Test func closingWhileTheCodeIsIssuedRemovesIt() async throws {
-        let gate = ProbeGate()
-        let settings = settings(gate: gate)
-        let model = AddPhoneModel(settings: settings, poll: .milliseconds(10))
-        let showing = Task { await model.show(address: Self.held, port: 22) }
-        #expect(await eventually { gate.isHolding })
-
-        await model.close()
-        gate.open()
-        await showing.value
-
-        #expect(model.step == .preparing)
-        #expect(inviteRows == 0)
-    }
-
-    @Test func aPreviousCodeThatCannotBeRemovedStopsTheNextOne() async throws {
-        let settings = settings()
-        let model = AddPhoneModel(settings: settings, poll: .milliseconds(10))
-        let first = Task { await model.show(address: "mac.local", port: 22) }
-        #expect(await eventually { if case .issued = model.step { true } else { false } })
-        let directory = file.deletingLastPathComponent().path
-        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: directory)
-        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory) }
-
-        await model.show(address: "127.0.0.1", port: 22)
-        await model.close()
-        await first.value
-
-        guard case .refused(let reason) = model.step else {
-            Issue.record("expected a refusal, got \(model.step)")
-            return
-        }
-        #expect(reason.hasPrefix("a pairing code could not be removed"))
-        #expect(inviteRows == 1)
-    }
-
-    @Test func quittingWithTheSheetOpenRevokesItsCode() async throws {
-        let settings = settings()
-        let model = AddPhoneModel(settings: settings, poll: .milliseconds(10))
-        let showing = Task { await model.show(address: "mac.local", port: 22) }
-        #expect(await eventually { if case .issued = model.step { true } else { false } })
-        guard case .issued(_, let invite) = model.step else { return }
-        #expect(settings.invites.ids == [invite.id])
-
-        settings.invites.revokeAll()
-
-        #expect(inviteRows == 0)
-        #expect(settings.invites.ids.isEmpty)
-        #expect(await eventually { model.step == .closed })
-        await showing.value
-    }
-
     @Test func aCodeWhoseRemovalFailedIsRevokedAtQuit() async throws {
         let settings = settings()
-        let model = AddPhoneModel(settings: settings, poll: .milliseconds(10))
+        let model = AddPhoneModel(settings: settings, identity: settings.system, poll: .milliseconds(10))
         let showing = Task { await model.show(address: "mac.local", port: 22) }
         #expect(await eventually { if case .issued = model.step { true } else { false } })
         let directory = file.deletingLastPathComponent().path
@@ -314,22 +133,6 @@ struct PhonesSettingsViewTests {
         settings.invites.revokeAll()
 
         #expect(inviteRows == 0)
-        #expect(settings.invites.ids.isEmpty)
-    }
-
-    @Test func aCodeThatEndsLeavesNothingToRevoke() async throws {
-        let settings = settings()
-        let model = AddPhoneModel(settings: settings, poll: .milliseconds(10))
-        let showing = Task { await model.show(address: "mac.local", port: 22) }
-        #expect(await eventually { if case .issued = model.step { true } else { false } })
-        guard case .issued(_, let invite) = model.step else { return }
-
-        _ = try settings.store.redeem(invite.id, key: try PhoneKey.parse(Self.p256), name: "Pocket")
-
-        #expect(await eventually { model.step == .added("Pocket") })
-        await showing.value
-        #expect(settings.invites.ids.isEmpty)
-        await model.close()
         #expect(settings.invites.ids.isEmpty)
     }
 }

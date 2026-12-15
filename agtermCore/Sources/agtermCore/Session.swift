@@ -141,6 +141,8 @@ public final class Session: Identifiable {
     /// Ephemeral origin context, observed independently of the stream's bookkeeping.
     public internal(set) var mirroredContext: String?
     public var effectiveContext: String? { context ?? mirroredContext }
+    /// mirroredName is the origin's manual name of an attached terminal session; `AppStore.applyRemoteName` owns it.
+    public internal(set) var mirroredName: String?
 
     /// info is the local sidebar info line (`session.info`), runtime-only; clearing reveals any mirrored info.
     public internal(set) var info: SessionInfo?
@@ -258,9 +260,11 @@ public final class Session: Identifiable {
     /// The main pane's foreground command (full argv) for restore-running-command, read once by the surface
     /// factory on a launch restore, then cleared. Persisted; nil at a prompt. Capture sites and the
     /// launch-only replay gate: `.claude/rules/settings.md`.
-    @ObservationIgnored public var foregroundCommand: [String]?
+    @ObservationIgnored public var foregroundCommand: [String]? { didSet { sampledDirectories[.left] = nil } }
     /// The split (right) pane's foreground command (full argv), the split analogue of `foregroundCommand`.
-    @ObservationIgnored public var splitForegroundCommand: [String]?
+    @ObservationIgnored public var splitForegroundCommand: [String]? { didSet { sampledDirectories[.right] = nil } }
+    /// sampledDirectories marks a slot `recordForegroundSample` filled, with the directory its program ran in.
+    @ObservationIgnored var sampledDirectories: [StatusPane: String] = [:]
 
     /// The main pane's PERSISTED restore-command override, set via `session.restore`. Tri-state: nil = no
     /// override (auto-capture), `""` = pinned to a plain shell (suppressing both the capture and
@@ -618,15 +622,10 @@ public final class Session: Identifiable {
         self.remoteSessionID = remoteSessionID
     }
 
-    /// The sidebar label: a non-blank `customName` (a manual rename) wins; else the focused pane's non-blank
-    /// terminal title; else the basename of `focusedCwd`, falling back to `initialCwd`. Name and title are
-    /// both trimmed, so a whitespace-only value falls through — `AppStore.renameSession` clears a blank name
-    /// to nil, so one can only arrive via a hand-edited snapshot.
-    ///
-    /// Basename pins: root `/` → `/` (free from `lastPathComponent`); a trailing slash is ignored (`/a/b/` →
-    /// `b`); an empty path → `~`, the home shorthand, since no sensible component exists.
+    /// displayName falls back to the basename of `focusedCwd`: `/` stays `/`, a trailing slash is ignored, an empty path is `~`.
     public var displayName: String {
         if let trimmed = customName?.trimmedOrNil { return trimmed }
+        if let mirrored = mirroredName?.trimmedOrNil { return mirrored }
         if content == .page, let identity = htmlOverlay?.identity.trimmedOrNil { return identity }
         if let title = focusedOscTitle?.trimmedOrNil { return title }
         let path = focusedCwd

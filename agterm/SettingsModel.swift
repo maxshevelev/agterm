@@ -99,7 +99,7 @@ final class SettingsModel {
     /// The appearance side the last config feed applied, suppressing same-side reloads (KVO `[.initial]` at
     /// launch, plus coalesced bursts). Starts `false` because a host-loaded config always resolves LIGHT: a
     /// light launch skips the seeding reload, a dark launch takes exactly one (re-siding the chrome colors
-    /// via the CONFIG_CHANGE clone). Read outside only by the UI-test `debug.appearance` probe (bare form).
+    /// via the CONFIG_CHANGE clone). Read outside only by the UI-test `debug.appearance` probe.
     private(set) var lastAppliedIsDark = false
 
     /// appearanceChanged records a macOS appearance flip in libghostty with any theme, for its color
@@ -374,6 +374,12 @@ final class SettingsModel {
     /// Persist that the first-run welcome has been shown, so it never appears again on this state directory.
     func setWelcomeShown(_ value: Bool?) { settings.welcomeShown = value; try? save() }
     func setMacIdleMinutes(_ value: Int?) { settings.macIdleMinutes = value; try? save() }
+    func setPairingSshd<Value>(field: WritableKeyPath<PairingSshd, Value>, to value: Value) {
+        var server = settings.pairingSshd ?? PairingSshd()
+        server[keyPath: field] = value
+        settings.pairingSshd = server == PairingSshd() ? nil : server
+        try? save()
+    }
     /// Persist the user-idle auto-follow timeout (nil = off) and push it into every open window's `AppStore`
     /// (a newly opened window seeds itself via `applyWindowSettings(to:)`).
     func setAutoFollowAttention(_ value: String?) {

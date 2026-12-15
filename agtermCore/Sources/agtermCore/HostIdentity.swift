@@ -5,14 +5,16 @@ import Foundation
 /// it could dial, and which of the host's own keys answer at the chosen address and port. Every probe is a bounded
 /// child process the caller can replace.
 public struct HostIdentity: Sendable {
-    /// Output is a finished child's status and stdout; a probe that could not start or ran past its bound gives nil.
+    /// Output is a finished child's status, stdout and stderr; a probe that could not start or ran past its bound gives nil.
     public struct Output: Sendable {
         public let status: Int32
         public let stdout: Data
+        public let stderr: Data
 
-        public init(status: Int32, stdout: Data) {
+        public init(status: Int32, stdout: Data, stderr: Data = Data()) {
             self.status = status
             self.stdout = stdout
+            self.stderr = stderr
         }
     }
 
@@ -61,17 +63,29 @@ public struct HostIdentity: Sendable {
     public let user: String
     public let home: String
     let keyDirectory: String
+    /// sshd is the program every sshd query runs: the system one by default, or an absolute path.
+    let sshd: String
     /// sshdConfig is the config file every sshd query reads instead of sshd's own; nil reads sshd's own.
     let sshdConfig: String?
+    /// listenedOnly offers a phone only the addresses sshd's config listens on, for the debug fixture's private sshd.
+    let listenedOnly: Bool
     let run: Run
 
-    public init(user: String, home: String, keyDirectory: String = "/etc/ssh", sshdConfig: String? = nil,
-                run: @escaping Run = HostIdentity.runBounded) {
+    public init(user: String, home: String, keyDirectory: String = "/etc/ssh", sshd: String = "sshd",
+                sshdConfig: String? = nil, listenedOnly: Bool = false, run: @escaping Run = HostIdentity.runBounded) {
         self.user = user
         self.home = home
         self.keyDirectory = keyDirectory
+        self.sshd = sshd
         self.sshdConfig = sshdConfig
+        self.listenedOnly = listenedOnly
         self.run = run
+    }
+
+    /// serving is this identity reading its settings from `sshd` with `config`, nil for that sshd's own default.
+    public func serving(sshd: String, config: String?) -> HostIdentity {
+        HostIdentity(user: user, home: home, keyDirectory: keyDirectory, sshd: sshd, sshdConfig: config,
+                     listenedOnly: listenedOnly, run: run)
     }
 
     /// current is this user from the password database, which is the home sshd uses whatever `HOME` says.
@@ -82,7 +96,7 @@ public struct HostIdentity: Sendable {
         #if DEBUG
         if let fixture = ProcessInfo.processInfo.environment["AGTERM_SSH_FIXTURE"], fixture.hasPrefix("/") {
             return HostIdentity(user: user, home: fixture, keyDirectory: fixture,
-                                sshdConfig: (fixture as NSString).appendingPathComponent("sshd_config"))
+                                sshdConfig: (fixture as NSString).appendingPathComponent("sshd_config"), listenedOnly: true)
         }
         #endif
         guard let entry = getpwuid(getuid()) else { return HostIdentity(user: user, home: NSHomeDirectory()) }
@@ -97,16 +111,16 @@ public struct HostIdentity: Sendable {
     /// address: the client's address and name are unknown here, and sshd refuses a rule that needs them, which leaves
     /// the global settings.
     public func config(address: String? = nil, port: Int? = nil) -> Config? {
-        let global = query(["sshd", "-G"])
-        return matchedConfig(address: address, port: port ?? global?.ports.first ?? 22) ?? global
+        let global = query(["-G"]).config
+        return matchedConfig(address: address, port: port ?? global?.ports.first ?? 22).config ?? global
     }
 
-    /// matchedConfig is `config` with no fallback to the global settings: nil unless sshd evaluated this user's Match
-    /// rules, which takes `-G`, so OpenSSH 9.3 or later.
-    func matchedConfig(address: String?, port: Int) -> Config? {
+    /// matchedConfig is `config` with no fallback to the global settings: its config is nil unless sshd evaluated this
+    /// user's Match rules, which takes `-G`, so OpenSSH 9.3 or later. `diagnostic` is what sshd said when it refused.
+    func matchedConfig(address: String?, port: Int) -> (config: Config?, diagnostic: String?) {
         var spec = "user=\(user),lport=\(port)"
         if let address, Self.isNumeric(address) { spec += ",laddr=\(address)" }
-        return query(["sshd", "-G", "-T", "-C", spec])
+        return query(["-G", "-T", "-C", spec])
     }
 
     /// keysFileRefusal says why adding to `file` would not let a phone in: sshd reads other files for this user. Nil when
@@ -140,7 +154,7 @@ public struct HostIdentity: Sendable {
     /// addresses are what a phone could dial: the Tailscale name when Tailscale answers, the host name, then this host's
     /// interface addresses other than loopback and link-local.
     public func addresses() -> [String] {
-        if sshdConfig != nil {
+        if listenedOnly {
             var listened: [String] = []
             for host in config()?.listenAddresses ?? [] where !["0.0.0.0", "::"].contains(host) && !listened.contains(host) {
                 listened.append(host)
@@ -183,11 +197,20 @@ public struct HostIdentity: Sendable {
         return Set(presented.compactMap { Self.publicKey(Array($0.dropFirst())) })
     }
 
-    private func query(_ argv: [String]) -> Config? {
-        var argv = argv
-        if let sshdConfig { argv.insert(contentsOf: ["-f", sshdConfig], at: 1) }
-        guard let output = run(argv), output.status == 0 else { return nil }
-        return Self.parseConfig(output.stdout)
+    private func query(_ arguments: [String]) -> (config: Config?, diagnostic: String?) {
+        let argv = [sshd] + (sshdConfig.map { ["-f", $0] } ?? []) + arguments
+        guard let output = run(argv) else { return (nil, nil) }
+        guard output.status == 0 else { return (nil, Self.diagnostic(output.stderr)) }
+        return (Self.parseConfig(output.stdout), nil)
+    }
+
+    // every line before an old sshd's usage block, since a config warning can precede the line that says why it failed
+    static func diagnostic(_ stderr: Data) -> String? {
+        let lines = String(decoding: stderr, as: UTF8.self).split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .prefix { !$0.hasPrefix("usage:") }
+            .filter { !$0.isEmpty }
+        return lines.isEmpty ? nil : lines.joined(separator: "; ")
     }
 
     private func fingerprint(_ file: String) -> String? {
@@ -309,32 +332,35 @@ public struct HostIdentity: Sendable {
         return directories.map { "\($0)/\(name)" }.first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 
-    /// runBounded runs `argv`, its program found in the system directories or on PATH, with stdin and stderr closed; it
-    /// reads stdout on its own thread so a large answer cannot stall the child, and stops the child after 5 seconds. Nil
-    /// when the program is not installed or does not finish.
+    /// runBounded runs `argv`, its program found in the system directories or on PATH, with stdin closed; it reads stdout
+    /// and stderr each on its own thread so a full pipe cannot stall the child, and stops the child when both are not
+    /// drained within 5 seconds. Nil when the program is not installed or does not finish.
     public static let runBounded: Run = { argv in
         guard let program = executable(argv[0]) else { return nil }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: program)
         process.arguments = Array(argv.dropFirst())
-        let stdout = Pipe()
+        let stdout = Pipe(), stderr = Pipe()
         process.standardOutput = stdout
-        process.standardError = FileHandle.nullDevice
+        process.standardError = stderr
         process.standardInput = FileHandle.nullDevice
-        let collected = Locked(Data())
-        let done = DispatchSemaphore(value: 0)
+        let out = Locked(Data()), err = Locked(Data())
+        let drained = DispatchGroup()
         do { try process.run() } catch { return nil }
-        Thread.detachNewThread {
-            let data = stdout.fileHandleForReading.readDataToEndOfFile()
-            collected.withLock { $0 = data }
-            done.signal()
+        for (pipe, sink) in [(stdout, out), (stderr, err)] {
+            drained.enter()
+            Thread.detachNewThread {
+                let data = pipe.fileHandleForReading.readDataToEndOfFile()
+                sink.withLock { $0 = data }
+                drained.leave()
+            }
         }
-        guard done.wait(timeout: .now() + 5) == .success else {
+        guard drained.wait(timeout: .now() + 5) == .success else {
             process.terminate()
             return nil
         }
         process.waitUntilExit()
-        return Output(status: process.terminationStatus, stdout: collected.withLock { $0 })
+        return Output(status: process.terminationStatus, stdout: out.withLock { $0 }, stderr: err.withLock { $0 })
     }
 }
 #endif

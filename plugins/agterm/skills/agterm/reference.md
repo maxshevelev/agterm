@@ -199,9 +199,9 @@ Mac, a page root attached from another Mac included; `mirrors`, those without th
 `presenter: true` when one holds it; omitted when none does; an older origin omits `viewers`),
 `followsCompanions` (on an attached top-level row: true while it holds its origin's companion list and attaches
 new companions under itself; omitted for an origin too old to send one and while the stream is down),
-`remoteOverlays` (on an origin session: the overlay slots a presenting Mac holds, each `{pane?,
-sizePercent?, pageID?}`, `pageID` for a page, while the session itself stays uncovered here; omitted when
-none is held),
+`remoteOverlays` (on an origin session: its reserved overlay slots, held by a presenting Mac or a phone or waiting for one, each `{pane?,
+sizePercent?, pageID?, device?}`, `pageID` for a page, `device` (`iphone`) when a phone holds it, while the session itself stays uncovered here; omitted when
+there are no reservations),
 `hasSplit` (whether a second pane exists at all, shown or hidden with ⌘D; omitted when there is none —
 read THIS to decide whether a session has a split, because a hidden split reports `split: false` while
 its pane stays alive, and it is present exactly when `splitRatio`/`splitFocused` can be),
@@ -321,7 +321,7 @@ of a session attached from another host, that host's id for the pane: its daemon
 id lowercased without hyphens; omitted otherwise, a server window's `paneID` already being the server's. `pendingMessages` counts the messages waiting in the
 pane's [msg](#msg) mailbox and is omitted at zero. `remote` is `true` on an origin's main or split pane whose
 next overlay goes to an attached Mac (see Remote sessions), omitted otherwise; an iPhone leading the pane
-takes its next ask without it. `lead` is `leader`, `follower`
+takes its next ask, its next page and, on the main pane, the next session-wide page without it. `lead` is `leader`, `follower`
 or `unowned`: whether this Mac's window size is the one the pane's program sees. A pane that does not
 lead is covered. Absent until the pane's terminal reports one (see Remote sessions).
 `attachEnded` is `true` while a remote pane shows the "SESSION on HOST ended" panel, omitted otherwise.
@@ -536,9 +536,9 @@ workspace (rename, delete, select, move, collapse, expand, tint and detach) refu
   `commandWait`. Live sessions mode passes the command as a create-only zmx payload, which bypasses the
   1,024-byte PTY input cap. A surviving daemon ignores the payload; a new daemon runs it, and the pane closes or,
   with `--wait`, holds when the command exits, as in the other modes. A command that ends within a moment of the
-  pane's creation can lose its output: the pane then shows only `agterm: session is gone`. After a clean quit, a missing daemon
-  is recreated running whatever that pane's foreground command was; if the command had already exited, or the
-  quit never happened, the pane comes back as a fresh shell.
+  pane's creation can lose its output: the pane then shows only `agterm: session is gone`. A missing daemon
+  is recreated running that pane's last captured foreground command (see [restore modes](#restore-modes)), or this
+  command when none was captured.
   The command is persisted (`SessionSnapshot.initialCommand`) and starts again on restore in Re-run commands
   mode; a captured foreground takes precedence over it. Fresh shells mode restores a plain shell. `--name`
   seeds the session's custom name (the sidebar label; blank/omitted leaves the auto basename),
@@ -591,18 +591,20 @@ workspace (rename, delete, select, move, collapse, expand, tint and detach) refu
   A page companion shows an HTML page instead of a terminal and never starts a shell; it is created with
   `session overlay open --html FILE --companion` or `--url URL --companion` (see that entry). A top-level page
   session (`--page`) can be a parent too.
-- `session new --remote HOST [--origin-window W] [--workspace-name NAME] [--cwd DIR] [--command CMD] [--window W]` -
+- `session new --remote HOST [--origin-window W] [--workspace-name NAME | --workspace ID|root] [--cwd DIR] [--command CMD] [--no-select] [--window W]` -
   create a session on HOST (an ssh destination running agterm in Live sessions mode, or agterm-server) and attach it
   here at the end of the window's current workspace, selected; prints the new row's id. On HOST it goes into the
   workspace named `--workspace-name`, default the current workspace's name, the first when several share it,
   created when missing, and selects
   nothing there. When the current container here is the top-level sessions and no `--workspace-name` is given, it
   goes among HOST's top-level sessions, and a HOST predating them refuses before creating anything; a
-  `--workspace-name` still names HOST's workspace while the row here lands among the top-level sessions. `--origin-window` names a Mac's window by id or unique prefix, needed when it has several open;
+  `--workspace-name` still names HOST's workspace while the row here lands among the top-level sessions. `--workspace`
+  names an existing HOST workspace by id, or `root`, and creates nothing; it excludes `--workspace-name`. `--no-select`
+  attaches the row without selecting it. `--origin-window` names a Mac's window by id or unique prefix, needed when it has several open;
   agterm-server refuses it. `--cwd` and `--command` are HOST's. A host that does not answer or does not report Live
   sessions or agterm-server is refused before anything is created. The create is sent once: a session created but
   not attached is named in the error for `zmx attach HOST ID`, and a lost reply is reported as an unknown outcome. Refuses `--parent`,
-  `--workspace`, `--create-workspace`, `--after`, `--before`, `--wait`, `--name`, `--no-select`, `--tint` and
+  `--create-workspace`, `--after`, `--before`, `--wait`, `--name`, `--tint` and
   `--op-id`; refused in a remote window. Too old an app: `the running app is too old for remote sessions`. GUI twin:
   File ▸ New Remote Session…, a palette row, keyless `new_remote_session`. Read back `remoteHost` and
   `remoteSessionID`. Wire command `session.remote.new`.
@@ -702,13 +704,21 @@ workspace (rename, delete, select, move, collapse, expand, tint and detach) refu
   closed closes; a companion it did not end stays here at top level. Any other session closes as without it. Several targets send one close per host; when a host fails or gives no
   answer, the error names it and what did close, and an unanswered host is never asked again. An app too old for
   it refuses with `the running app is too old for terminate`.
+- `session close --window W --target UUID --expect-companions UUIDS` — close a local session and its
+  companions immediately if their IDs match the supplied set. Pass full UUIDs for the local window and
+  target, then comma-separated companion UUIDs, including folded companions and pages. Pass `''` for none.
+  A changed set, group member's UUID duplicated in the selected window, or companion pending undo causes a refusal.
+  This form excludes `--undoable`, `--terminate`, and catalog operation options. The `session.close.checked`
+  wire command requires `target`, `args.window`, and `args.expectCompanions` (an array of UUID strings,
+  `[]` for none). Older apps and remote pages reject it. Use the same window UUID for the initial
+  `tree --json`, the close and the final `tree --json`.
 - `session undo --target UNDO_ID [--window W]` — undo a close still inside its grace. `UNDO_ID` is the
   `result.undoID` an undoable close answered; the whole close comes back with its running shells. Once the grace
   ended or the close was undone it errors `the close is no longer undoable`, and the sessions stay in Recent Closed
   for `recent open`. `--window` naming a server window runs it on that server. An app too old for it refuses with
   `the running app is too old for session undo`.
 - `session select [--target] [--window W]`.
-- `session rename <name> [--target] [--window W]`.
+- `session rename <name> [--target] [--window W]`. For an attached terminal session see Remote sessions.
 - `session reveal [--target] [--window W]` — select the target session's focused-pane working
   directory in Finder. Errors when that directory no longer exists.
 - `session go --to next|prev|first|last|next-attention|prev-attention|back|forward|N [--window W]` — move the
@@ -1272,8 +1282,8 @@ error keeps those names for compatibility.
   own `window.close()`, its session closing), exit 1 on error; `--json` prints the raw reply. It polls by that page id, so a page
   opened later in the same slot cannot answer for it.
 
-  **Page bridge.** The page can run any command itself; it is trusted like a program overlay, and a URL
-  page gets none of this. `data-agterm="<cmd>"` on a button (`type="button"` outside a form) or a form
+  **Page bridge.** A file page can run control commands and is trusted like a program overlay.
+  `data-agterm="<cmd>"` on a button (`type="button"` outside a form) or a form
   sends the socket's request with page JavaScript off: `data-agterm-target` is the target,
   `data-agterm-args` a JSON object of fixed arguments, and a form's named, enabled controls override
   matching keys by field name (`type=number` sends a number and an empty one nothing, a checkbox true or
@@ -1281,16 +1291,22 @@ error keeps those names for compatibility.
   fieldset covers are skipped; a key with two values or a file input is refused).
   `data-agterm-into="<selector>"` shows `result.text`, else the result's JSON, or the error, as text. A
   `--js` page also gets `agterm.request(cmd, {target, args})`, returning a promise that resolves with the
-  result or rejects with the error. What the page leaves out comes from where it sits NOW: a session
-  command (the `session.*` names bar `new` and `go`, plus `notify`, `font.*` and a non-gui `ask.open`) gets
-  the page's session, and `session.overlay.close|reload|resize|navigate|submit` its pane too; a `window.*` command
-  that takes a window gets it as target; anything else gets `--window`, except the app-global `hooks.*`,
-  `browser.*`, `recent list` and `recent clear`, which get none. An explicit target, `active`, window or
-  batch is used as given, and `zmx.attach`, `dashboard` and `recent open` keep their ids and still land in
-  the page's window. A page's `reload` defaults to `--current`. `sidebar` and `sidebar.mode` act on the
-  frontmost window. Refused from a page: `zmx.present`, `zmx.reset`, `session.overlay.job.run`,
-  `session.overlay.page.serve`, `session.companion.page.attach`, and any
-  request from a frame. Escape outside text you put in a page: it can run commands.
+  result or rejects with the error. What the page leaves out comes from where it sits NOW. A request with no
+  target, targets or window gets defaults: a session command (every `session.*` name except `new`,
+  `remote.new`, `go`, `undo`, `close.checked`, `overlay.job.run` and `overlay.page.serve`, plus `notify`,
+  `font.*`, `keymap.run` and a non-GUI `ask.open` or `ask.agent`) gets the page's session, and a
+  `session.overlay.*` command other than `open`, `result`, `copy` and `text` without `--pane` also gets the
+  page's pane when the page sits on one;
+  `window.close|select|rename|delete|resize|move|zoom|fullscreen|minimize` get the page's window as target;
+  anything else gets `--window`, except the app-global `hooks.*`, `browser.*`, `recent list`, `recent clear`
+  and `update.check`, which get none. An explicit target, `active`, window or batch is used as given.
+  `zmx.attach`, `zmx.attach.group`, `dashboard` and `recent open` keep their ids and get the page's window
+  when they name none. `session.close.checked` needs a local page and explicit full UUIDs in `target` and
+  `args.window`, with the companion UUIDs in `args.expectCompanions` (`[]` for none). A page's `reload`
+  defaults to `--current`. `sidebar` and `sidebar.mode` act on the frontmost window. Refused from a page:
+  `zmx.present`, `zmx.reset`, `catalog.subscribe`, `session.overlay.job.run`, `session.overlay.page.serve`,
+  `session.companion.page.attach`, and any request from a frame. Escape outside text you put in a page: it
+  can run commands.
 - `session overlay open --url URL [--navigation | --chromeless] [--js] [--persistent] [--browse] [--size-percent N [--width PT] [--height PT]] [--background-color #rrggbb] [--follow] [--pane left|right] [--target] [--window W]`
   — show a web page by URL in the overlay slot, typically a dev server you are running
   (`http://localhost:5173/`) or a docs page. Everything above for `--html` applies, except that URL must be
@@ -1299,8 +1315,10 @@ error keeps those names for compatibility.
   server must be reachable from the agterm the command reaches, where `localhost` points: this Mac from a local
   session, the host from a session agterm-server or another Mac runs, whose page the Mac showing it reaches through
   an ssh forward (a page session or page companion on a loopback URL is still refused there). Plain http works for
-  local addresses (localhost, `.local`, private and link-local IP addresses); use https for public hosts and IP
-  addresses outside those ranges, including Tailscale's 100.x addresses. Pass `--js` for web
+  local addresses (localhost, `*.localhost`, `.local`, loopback, private and link-local IP addresses); use https for public
+  hosts and IP addresses outside those ranges, including Tailscale's 100.x addresses. A `*.localhost` name such as
+  `http://app.localhost:3000/` resolves by itself on macOS 26 and later; macOS 14 and 15 need DNS or `/etc/hosts`
+  to know it. Pass `--js` for web
   apps that require client-side JavaScript; without it only the static markup renders. The page is pinned to
   its origin: same-origin navigations and redirects load in place; a clicked link elsewhere, or a clicked
   link's redirect elsewhere, goes through the confirmation above and leaves the page loaded; a redirect to another
@@ -1750,6 +1768,12 @@ A remote window mirrors agterm-server's catalog on a Linux host (docs: agterm.co
 window of another Mac in Live sessions mode (docs: agterm.com/docs#remote-window-mac). The window commands run on
 the Mac showing it; `catalog` is served by agterm-server and by that other Mac.
 
+- `remote list [--json]`: the `remotes.conf` entries in file order as `result.remotes.entries`, each `destination`,
+  `label` and `self: true` on the entry that is this Mac (omitted otherwise). An entry is this Mac when its destination,
+  as `ssh -G` resolves it, names this Mac, one of its addresses or loopback, on a port this Mac's sshd listens on, so
+  a loopback port forwarded to a container or VM stays remote. Human form: `destination  label  (this Mac)`, the label
+  only when it differs. App-global, answered by this Mac with a remote window in front; target and `--window` are
+  refused; agterm-server refuses it. Wire command `remote.list`.
 - `window remote open HOST [--origin-window W]`: open a window mirroring HOST's agterm-server or a window of the
   Mac HOST (an ssh destination), or raise the one already showing it; prints the window id. `--origin-window` names
   the Mac's window by id or unique prefix: a Mac with one open window needs none, one with several is refused with
@@ -1883,9 +1907,9 @@ leaves any open dashboard untouched. The 9-cell cap counts PANES (laid out `ceil
 each session expands into its pane cells: if the panes exceed 9 the first 9 are kept and the dropped-pane
 count is reported in the response text (`dropped N pane(s) beyond the 9-cell limit`, appended to any
 `unresolved:` note with `; `). `--window` targets a specific window's dashboard (default: the frontmost).
-`--mru` draws its members from the window's recency (most-recent first); it is mutually exclusive with
-explicit ids and `--close`, composes with the font flags and `--window`, and errors with `no recent
-sessions` when the window has none.
+`--mru` draws its members from the window's recency (most-recent first), limited to the flagged view or the
+workspace filter while one is on; it is mutually exclusive with explicit ids and `--close`, composes with the
+font flags and `--window`, and errors with `no recent sessions` when that scope has no recent terminal session.
 
 A cell placed by a `:right` ref FOLLOWS its pane through promotion: when a split session's main shell
 exits, agterm promotes the survivor into the primary slot, and the grid rewrites that cell to `<id>:left`
@@ -2005,8 +2029,8 @@ GUI pane selectors require it. Terminal asks can coexist with GUI asks and picks
 `--window W` selects the window; `--follow` raises it without changing session selection.
 `--timeout SECONDS` (at most 86400) cancels the dialog unanswered after that long.
 `--agent-question` (`ask.agent`) asks as an agent's own question (`--pane` or `--pane-id`, terminal style, no
-`--follow`): it is held for a paired iPhone's NEEDS YOU list while nobody views the pane on the Mac or on a phone, and
-otherwise fails `not presented` with nothing opened. With `--no-block` it prints `{"id":"…","token":"…"}`;
+`--follow`): it is held for a paired iPhone's NEEDS YOU list while no Mac is in use, the pane is not open on a phone and,
+on agterm-server, no Mac or terminal is attached to it, and otherwise fails `not presented` with nothing opened. With `--no-block` it prints `{"id":"…","token":"…"}`;
 `--agent-token TOKEN` passes that token with the same call's next question, which is then held by the same rule; a
 token this host never issued fails `not presented`. An agterm too old for it opens nothing and fails, printing
 `the running app is too old for agent questions` without `--json`.
@@ -2109,8 +2133,8 @@ the ⌃⇧P palette "Toggle Sidebar", and the ⌃⌘S keymap action (`toggle_sid
 workspace tree and the flagged working set (the durable per-session `flag`; in the default flat layout
 each flagged row is labeled `session : workspace`, even across workspaces). `toggle` is the default; idempotent
 (delta-computed); an unknown mode is an error, and `no open window` when none is open. Persisted
-per-window. While in `flagged` mode, `session go` navigation (and the Ctrl-Tab MRU switcher) is scoped
-to the flagged sessions only; back in `tree` it spans the marked workspaces' sessions (while the focus
+per-window. While in `flagged` mode, `session go` navigation (and the Ctrl-Tab MRU switcher and `dashboard --mru`) is
+scoped to the flagged sessions only; back in `tree` it spans the marked workspaces' sessions (while the focus
 filter is applied) or all sessions. The GUI half is the bottom-bar flag button, View ▸ Show Flagged / Show All, and the
 ⌃⇧P palette. Use with `session flag` to build and view a cross-workspace working set.
 
@@ -2341,7 +2365,8 @@ Key Mapping). Four verbs, line-based; blank lines and `#` comments ignored:
   a file is ⌘-clicked. Selectors are comma-separated, no spaces: `*.ext` (any case) or an exact file name; a
   file name beats an extension, and a selector named again on a later line moves there with a diagnostic.
   No chord, no `--repeat`, and no `{AGT_…}` token: the shell text runs verbatim under `/bin/sh -c` from
-  HOME, the file in `$AGT_PATH` and the clicked pane's context in the other `$AGT_*` variables.
+  HOME, the file in `$AGT_PATH`, the line a clicked `path:line` names in `$AGT_LINE` (empty when it names none) and
+  the clicked pane's context in the other `$AGT_*` variables.
 
   ```text
   open *.md,*.markdown --error-hud glow-page.sh "$AGT_PATH"
@@ -2498,9 +2523,9 @@ click opened (`clicked` in `htmlOverlays`) that was hidden on this Mac with ⇧�
 replaces it and shows the new page, and a clicked picture, markdown, HTML or text file does the same. A page that is only out
 of sight under a newer pane overlay, or one the presenting Mac shows, is not replaced.
 A plain `http` link uses the overlay
-only for a host the page could load: an unqualified name such as `localhost`, a `.local` name, or an IP
-address; `http` to any other host name opens in the browser. `mailto`, `ftp` and `file` links are
-unaffected. The setting is the one in Settings > General > Open links in. App-global; refuses a target or
+only for a host the page could load: an unqualified name such as `localhost`, a `*.localhost` name on macOS 26
+and later, a `.local` name, or a loopback, private or link-local IP address; `http` to any other host opens in
+the browser. `mailto`, `ftp` and `file` links are unaffected. The setting is the one in Settings > General > Open links in. App-global; refuses a target or
 `--window`. Read back `linkOpenMode` at the top of `tree --json`. No event reports a change.
 
 ## config
@@ -2563,12 +2588,18 @@ started with, so a change applies after restarting agterm.
 - **Live sessions** wraps primary and split panes with zmx and reattaches to their running processes. Zsh or
   fish must be the macOS login shell. Scratch, overlay, and quick terminals remain temporary.
 
-Closing agterm or sending it SIGTERM ends the attach clients and leaves live daemons running. A clean quit
-also captures each live pane's foreground command, so a daemon missing after an orderly machine restart is
-recreated under the same name running that command. Four cases still come back as a
-fresh shell: a pane in a window closed before the quit, a hard power loss or force quit that never reached
-capture, a command refused by `restore-denylist.conf` or carrying control bytes, and SIGTERM, which leaves
-the daemons running but skips the clean-quit capture. A session or split that is explicitly deleted has its
+In Re-run commands and Live sessions agterm captures each open pane's foreground command every 5 minutes and
+again at a clean quit, with no setting. After a crash, a force quit, SIGTERM or a power loss the next launch uses
+the last 5-minute capture for a program that is gone: one started since then is missing, and one that ended since then
+may run once more.
+The 5-minute capture takes only a program running in its pane's own directory; a clean quit takes any. Neither takes
+a split hidden in Re-run commands. The captured arguments are stored in the state directory.
+
+Closing agterm or sending it SIGTERM ends the attach clients and leaves live daemons running. A daemon missing after
+a machine restart is recreated under the same name running the captured command. A pane comes back as a fresh shell
+when its window was closed before the quit, nothing was captured, its directory no longer exists, or the command is
+refused by `restore-denylist.conf` or carries control bytes. A pane created with `--command` starts that command
+when nothing was captured or its directory is gone. A session or split that is explicitly deleted has its
 daemon killed after the undo grace period.
 Switching to Fresh shells or Re-run commands and restarting ends every detached live process in the state
 directory. A launch that still requests Live sessions but cannot use it preserves those processes.
@@ -2582,29 +2613,26 @@ after reattach behaves normally.
 ## restore
 
 `agtermctl restore capture` — capture every open pane's live foreground command NOW, into the same slot the
-quit-time capture fills, and persist it. For the exit that never reaches `applicationWillTerminate`: a force
-quit, a crash, a hard reset, a power loss, all of which today leave every pane restoring a plain shell. (A
-shutdown, restart or logout is not one of them: that path quits the app normally and captures by itself.)
-Run it from a scheduled job or bind it, and an exit nobody was there for restores like a deliberate
-quit. Consumption is unchanged — the next launch arms each captured command once and clears it. App-global
-(no `--window`), prints `count`, the number of panes it captured a command for (main and shown split count
+automatic captures fill, and persist it. agterm already does this every 5 minutes and at quit; run it when the
+commands must be saved now. It also takes a program that changed to another directory, which the next 5-minute
+capture drops again. The next launch arms each captured command once and clears it.
+App-global (no `--window`), prints `count`, the number of panes it captured a command for (main and shown split count
 one each). It runs only when `rerun` is configured for the next launch. Configured fresh-shell and live
-modes return `restore.capture requires rerun mode; configured restore mode is MODE`. A capture is only as
-fresh as its last run: a pager or a build that has finished since still re-runs after a crash, which
-`restore clear` drops wholesale and `restore-denylist.conf` prevents per program. Typed at a prompt the
-command records ITSELF, since while it runs it is that pane's foreground process and the pane comes back
-running `agtermctl restore capture` (which
+modes return `restore.capture requires rerun mode; configured restore mode is MODE`. A command that
+finished since the last capture may run again after a crash; `restore-denylist.conf` blocks that per program.
+Typed at a prompt the command records ITSELF, since while it runs it is that pane's foreground process and
+the pane comes back running `agtermctl restore capture` (which
 prints its count and captures itself again). Bind it or schedule it rather than running it by hand:
 `restore clear` is app-global, so it is no per-pane undo.
 
-`agtermctl restore clear` — clear every session's saved CAPTURED foreground command and persist, so the
-next restart restores plain shells for those panes (not whatever each pane was running). It does NOT clear
+`agtermctl restore clear` — clear every session's saved CAPTURED foreground command and persist. It does NOT clear
 a `session.new --command` session's own command (`initialCommand`, the durable creation identity), which
-still re-runs in `rerun` mode. This command works in every mode. `rerun` captures each pane's foreground
-command at a clean quit and starts it again on relaunch; `restore clear` wipes those saved commands now
-(also closing the force-quit re-fire window). App-global (no `--window`), prints `ok`. Like `restore capture`
-it acknowledges only a save that landed: if any window's write fails it reports that at least one window
-failed to save, since those captures are still on disk and nothing reads those slots back.
+still re-runs in `rerun` mode. This command works in every mode. In `rerun` and `live` it lasts until the next
+automatic capture, which records again what is still running; `restore-denylist.conf` keeps a captured program from
+replaying for good.
+App-global (no `--window`), prints `ok`. Like `restore capture` it acknowledges only a save that landed: if any
+window's write fails it reports that at least one window failed to save, since those captures
+are still on disk and nothing reads those slots back.
 
 `agtermctl restore mode [none|rerun|live]` — read the restore policy, or write it for the NEXT launch.
 Bare, it reports five things: `configured` (what settings hold, so what the next launch asks for),
@@ -2612,7 +2640,7 @@ Bare, it reports five things: `configured` (what settings hold, so what the next
 `unavailableReason` when live was requested and refused. The two requested values differ once the mode has
 changed since this instance started, which is exactly when a caller wonders why nothing happened.
 
-Setting it changes nothing in the running app, and no flag makes it: a pane is wrapped in a zmx daemon or
+Setting it changes no running pane, and no flag makes it: a pane is wrapped in a zmx daemon or
 not at the moment it is created, so a running shell cannot be retrofitted either way. A failed write is
 reported as a failure rather than acknowledged.
 
@@ -2737,7 +2765,8 @@ error naming the parent and what is missing; `membershipKnown: false` means the 
 A top-level attached row then follows its origin session: a companion created or moved under it there later attaches under the row without changing the selection or the origin's lead, unless this Mac already shows it, and one closed here is never attached again by itself. With two rows attached from one origin session a new companion gets one row, under either. A listed companion that is not attachable yet (ended, its daemon not up) waits for the next membership change or reconnect, so one restarted on the origin is picked up then, not at the restart. A page root attached from another Mac follows through a membership-only stream. An origin that predates the `companions` kind follows nothing; `followsCompanions` in `tree` reads it back.
 
 File ▸ Attach Remote… is the same flow in the GUI and has no command of its own: it offers the machines in
-`<config dir>/remotes.conf` (one `destination [label]` per line, `#` comments), asks which in the picker
+`<config dir>/remotes.conf` (one `destination [label]` per line, `#` comments) other than this Mac (`remote list`
+marks it), asks which in the picker
 when there are several, then lists that machine's sessions and attaches the picked one, with its
 companions when it is a top-level session. It is the
 `attach_remote` keymap action, on Cmd-Shift-R unless `keymap.conf` maps another chord. A script composes
@@ -2750,10 +2779,19 @@ and sorts the same way before `pick`, passing `--companions` to `zmx attach` onl
 
 A program in an attached session runs on the origin and talks to the origin's agterm, so what it asks
 agterm to draw would show there only. Every terminal attach therefore also opens a presentation stream (a page row from another Mac uses its page channel instead and mirrors nothing, following only its companions when it is top-level; one from agterm-server gets the full stream), and this
-Mac mirrors the origin session's status, its `session context`, its `session info` line, its `notify` notifications, its HUD and
-the layout of panes already attached.
+Mac mirrors the origin session's status, its `session context`, its `session info` line, its `notify` notifications, its HUD
+and the layout of panes already attached, and a terminal session's name.
 Nothing has to be set up beyond the `agtermctl` PATH precondition above. What to expect:
 
+- An attached terminal session shows its manual name on the origin, the last one received kept across a dropped
+  stream and a relaunch. `session rename` here (or the sidebar rename) renames it on the origin, so other attached
+  Macs follow unless they gave the session a label of their own; a blank name clears it there. This Mac must present the session or lead its primary or split pane,
+  else it errors `another Mac presents this session`. Other errors: `the origin of this session is not connected`
+  (no live stream), `the origin did not confirm the rename` (no answer in 10 s or the link dropped; it may still
+  have applied), `the session is closing on its origin`, and the 1024 code point limit. A label given here that
+  equals the name the session was attached under is dropped once the origin's name arrives; another stays until
+  a rename here is accepted. A page session, a session attached before the stream existed and a connected origin
+  predating name mirroring keep the rename on this Mac.
 - The origin's context shows in this Mac's title bar and as the row's `context` in `tree`. A
   `session context` set on this Mac's row wins over it, and `--clear` here removes only that local value,
   so the origin's latest context shows again. It cannot blank the origin's. An origin running an agterm
@@ -2800,7 +2838,9 @@ Nothing has to be set up beyond the `agtermctl` PATH precondition above. What to
   session-wide work, reports `follower` there; otherwise it stays local. An open ask, pick or page follows the
   lead: it moves to the Mac now leading its pane, where a dialog waits until it can be shown, or back to the origin
   when the origin leads, once the origin can show it; a refused page stays put until the lead moves again. A move
-  resets unsent text and a pick query and reloads a page. Its close, resize and answer go to wherever it is. A program overlay stays on the Mac it went to.
+  resets unsent text and a pick query and reloads a page. Its close, resize and answer go to wherever it is. A program overlay stays on the Mac it went to. An iPhone leading
+  the pane takes asks and pages the same way, session-wide pages only while it leads the main pane, and never a pick or
+  program overlay; a move reloads its page.
   When that Mac goes away, its work moves to the Mac that would take new work, or back to the origin; a page
   keeps its result open, and one whose connection drops after loading is shown once more. The caller on the origin gets the
   answer or the exit status as usual. A Mac leading one of the session's panes also forwards link clicks and
@@ -3030,18 +3070,25 @@ same four ssh options, the same installer-owned execution settings and the same 
 own `~/.ssh/authorized_keys` and the state directory's `phone-push.json`, never opens the socket and needs no running agterm; it works on a Mac and on an
 agterm-server host. A Mac's Settings ▸ Phones does the same.
 
-- `phone pair [--address HOST] [--port PORT] [--show-code]` prints a QR pairing code, waits until the iPhone app scans
+- `phone pair [--address HOST] [--port PORT] [--sshd PATH] [--sshd-config FILE] [--show-code]` prints a QR pairing code, waits until the iPhone app scans
   it, asks on the terminal to confirm the phone, which shows the same six digits, and prints `added NAME` on `y`; any
   other answer, two minutes without one, or Ctrl-C leaves the phone out. It needs a terminal on stdin. The address
   defaults to the Tailscale name, else the host name, and the port to the one sshd reports, else 22; `--show-code`
   adds the code as text for a phone without a camera. The code carries a throwaway ssh key, installed until it expires
   five minutes later and restricted to running `agtermctl phone redeem`, which records the phone's
-  `ecdsa-sha2-nistp256` key as a commented request until the confirmation makes it one `restrict,pty` entry: a shell
-  with a terminal under this account, no port, agent or X11 forwarding. It works once; Ctrl-C removes it. No code is
+  `ecdsa-sha2-nistp256` key as a commented request until the confirmation makes it one entry: a shell
+  with a terminal under this account, forwarding only to this host's loopback ports (for pages on its
+  `localhost`) and TCP reverse listens on its loopback unless sshd sets `GatewayPorts yes`, no agent or X11 forwarding. A
+  phone paired by an older agterm updates its own line the first time it needs a forward, after which an older agterm
+  build there neither lists nor removes it. The code works once; Ctrl-C removes it. No code is
   printed, only the reason, when no ssh server answers with this host's ed25519 or ECDSA keys, sshd is older than
-  OpenSSH 9.3, or it runs a `ForceCommand`, allows tunnel forwarding or reads another `AuthorizedKeysFile` for this
+  OpenSSH 9.3 or cannot read its config as this account, or it runs a `ForceCommand`, allows tunnel forwarding or reads another `AuthorizedKeysFile` for this
   account. Only the sshd on the code's port is checked, so any other sshd reading the same keys file must also honor
-  the code's command and refuse it tunnels. A phone that already lists the host leaves the code unused; one that
+  the code's command and refuse it tunnels. For an ssh server other than the system one (Homebrew's OpenSSH, Remote
+  Login off), `--sshd` names its program by absolute path and `--sshd-config` the config it runs with, by default that
+  server's own; every check reads that config, so it must be the one the server runs, with no `-o` overriding it, and `--port` is needed when the
+  port comes from `-p` or a `ListenAddress`. Settings ▸ Phones keeps its own choice (Use a non-standard ssh server), which the command does
+  not read. A phone that already lists the host leaves the code unused; one that
   removed the host while this host kept its key pairs again with the same entry, and the code ends.
 - `phone list [--json]` lists the entries agterm wrote: name, paired date, id; `--json` adds `push`, true while the
   phone has given this host a registration for alerts.

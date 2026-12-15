@@ -183,13 +183,13 @@ struct agtermApp: App {
                 }))
         _customCommandRunner = State(initialValue: customCommandRunner)
         LinkOpener.shared.opener = { settingsModel.keymap.opener(forFile: $0) }
-        LinkOpener.shared.runOpener = { [weak customCommandRunner] rule, file, surface in
-            customCommandRunner?.runOpener(rule, path: file.path, surface: surface)
+        LinkOpener.shared.runOpener = { [weak customCommandRunner] rule, location, surface in
+            customCommandRunner?.runOpener(rule, location: location, surface: surface)
         }
         controlServer.remoteOpeners.rules = { settingsModel.keymap.openers }
-        controlServer.remoteOpeners.launch = { [weak customCommandRunner] rule, file, surface, host in
+        controlServer.remoteOpeners.launch = { [weak customCommandRunner] rule, location, surface, host in
             guard let customCommandRunner else { return "no command runner" }
-            return customCommandRunner.runOpener(rule, path: file.path, surface: surface, host: host)
+            return customCommandRunner.runOpener(rule, location: location, surface: surface, host: host)
         }
         let openerStaging = controlServer.remoteOpeners.staging
         Task.detached(priority: .utility) { openerStaging.sweep() }
@@ -208,10 +208,13 @@ struct agtermApp: App {
         _wakeObserver = State(initialValue: SystemWakeObserver())
         _linkObserver = State(initialValue: RemoteLinkObserver { [weak controlServer] in
             controlServer?.retryRemoteLinksNow()
+            settingsModel.remotes.recheck()
         })
         // the library restored the model and ran the reap inside its init, and no window has mounted yet;
         // arm records expectations only, so nothing here waits on a view.
         if !Self.isHostedUnitTest {
+            ForegroundAutosave(library: library, zmxForeground: restored.daemonForeground,
+                               restoreMode: { settingsModel.settings.effectiveRestoreMode }).start()
             let plan = library.launchSpawnPlan()
             spawnRegistry.pacer.arm(order: plan.order, burst: plan.burst)
             spawnRegistry.pacer.onDrain = { drained in

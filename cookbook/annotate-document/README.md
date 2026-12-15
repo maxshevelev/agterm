@@ -16,11 +16,11 @@ The same page reviews a draft before it leaves the machine. Ask "review this dra
 
 Claude Code can also ask you things on the page. It pins three kinds of cards to lines of the document:
 
-- A question has options to pick from or takes your own answer. A multi-choice question lets you select several options or "none of these".
+- A question has options to pick from or takes your own answer. A multi-choice question lets you select several options or "none of these", and can arrive with some options already ticked, so submitting it untouched accepts them.
 - A remark is a doubt or a reason Claude Code wants you to see. You can reply to it.
 - A change says what Claude Code edited after your last review. You can reply to it too.
 
-Submit is refused while a question has no answer, unless you saved a file note: then each open question comes back as deferred, and the agent asks it again with any context the note asks for. `i` lists every card and `u` jumps to the next open question. In a rendered review, an element's box shows one line per card until you click it or jump to it; when the box hides something, the first click only opens it. Your answers and notes come back together as one JSON object; a page without cards returns the records below.
+While a question has no saved answer and no file note is saved, Submit is dimmed with a red count of the open questions. Submit saves any open editor first. If questions are still unanswered and there is still no saved file note, the page stays open, outlines the unanswered cards, and moves to the first. With a file note saved, the page submits and each open question comes back as deferred, and the agent asks it again with any context the note asks for. `i` lists every card and `u` jumps to the next open question. In a rendered review, an element's box shows one line per card until you click it or jump to it; when the box hides something, the first click only opens it. Your answers and notes come back together as one JSON object; a page without cards returns the records below.
 
 Notes come back in this shape, one record per note:
 
@@ -74,6 +74,8 @@ review this draft before posting
 
 On the page, `j`/`k` move between blocks, `a` or Enter annotates the current one, `A` opens the note for the whole file, `t` lists headings, `m` lists notes, `n`/`p` jump between notes, and `s` (or the Hide notes button, left out of a narrow panel) hides the notes and cards and shows them again. `⌘↵` saves a note. `q` or the Submit button sends the review; `Esc`, `Q` or Cancel discards it, asking for a second press when notes would be lost. The skill file lists every key.
 
+On a phone-sized touch screen the header buttons become icons spread evenly across the bar, with large tap targets, and the key hints go; while Cancel asks to discard notes or Submit lists what is unanswered, only those two show. Submit keeps its place while Cancel asks, so a second tap on Cancel discards. The margin keeps its note markers without line numbers, and a rendered page scrolls by swipe. A narrow Mac panel keeps the desktop layout.
+
 The script runs without the skill too, from any shell or agent in an agterm session:
 
 ```sh
@@ -98,7 +100,7 @@ It opens the page with `session overlay open --html FILE --chromeless --js` on t
 
 Every `agtermctl` call passes `--socket "$AGTERM_SOCKET"` when that variable is set. `agtermctl` never reads it, so without the flag a session running on a custom control socket would send its commands to the default one and fail to find its own session.
 
-`--fit` estimates the panel from the text: the longest line within 60 to 100 columns for plain text and markdown alike, one row per wrapped line, and one spare row. The numbers are measured at an HTML page zoom of 1.0. agterm reports the zoom only for an open page, in `tree --json`'s `htmlOverlays[].zoom`, so after opening the script reads it with `tree --window "$AGTERM_WINDOW_ID"` and resizes the panel once when it is not 1.0. Without `--window`, `tree` reports only the frontmost window, and a review opened in a background window would miss its page and keep the unscaled size.
+`--fit` estimates the panel from the text: the longest line within 60 to 100 columns for plain text and markdown alike, one row per wrapped line, and one spare row. With `--notes` it adds each card's height, counting its text and option rows at about 80% of the draft's width. The numbers are measured at an HTML page zoom of 1.0. agterm reports the zoom only for an open page, in `tree --json`'s `htmlOverlays[].zoom`, so after opening the script reads it with `tree --window "$AGTERM_WINDOW_ID"` and resizes the panel once when it is not 1.0. Without `--window`, `tree` reports only the frontmost window, and a review opened in a background window would miss its page and keep the unscaled size.
 
 The page takes its colors from the `--agterm-*` variables agterm gives every page, so it follows the terminal theme. It also reads `sidebarBackgroundShift` from agterm's `settings.json`, under `AGTERM_STATE_DIR` or `~/Library/Application Support/agterm`, to match the sidebar's tint.
 
@@ -120,7 +122,7 @@ The draft review is instructions to Claude Code, nothing more. Nothing stops a p
 
 An agterm before 0.40.0 refuses point sizes for a session shown on another Mac; `--fit` then opens the panel at 95% of the session instead of fitting it to the text.
 
-A page in a session shared with another Mac can open on the other Mac. If the review is not visible here, check the other Mac and finish it there. Taking the lead back moves the page here since agterm 0.43.0, but it reloads without its unsent notes.
+A page in a session shared with another Mac can open on the other Mac. If the review is not visible here, check the other Mac and finish it there. Taking the lead back moves the page here since agterm 0.43.0, but it reloads without its unsent notes, and a multi-choice question that arrived with options ticked has them ticked again.
 
 When `AGTERM_WINDOW_ID` is missing or stale, `tree` can miss the session, and then `--fit` does not correct its size for the zoom and a lost blocked status is not restored. The review itself works.
 

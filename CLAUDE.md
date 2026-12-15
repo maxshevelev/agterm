@@ -17,17 +17,20 @@ C-boundary concurrency before changing the bridge.
   name it with its fix as a question, never as out of scope.
   A control that already exists elsewhere in the app (a search bar, a button, a picker) looks and behaves the same
   in the new place: reuse its component, and show the user the rendered result before writing tests.
+- The iPhone app follows the Mac's visual rules: order, icons, labels, colors and status marks.
+  A difference needs a reason that comes from iOS or from data the phone is not sent; a phone or sidebar change
+  checks the other side.
 - Judge any change that can leave a long-standing visual artifact by what the user is left looking at,
   never by whether the mechanism is sound. A panel, badge, marker or overlay that outlives the thing it
   describes is a defect however correct the code that posted it. Give it a way to clear itself, and put
   that in the control API rather than in a private timer inside one caller, or every other caller ships
   the same artifact.
 - For every new capability, propose useful control API/CLI coverage: protocol command and arguments,
-  dispatch, `agtermctl`, read-back, and tests. Control-native features count; skip only chrome with nothing
+  dispatch, `agtermctl`, and read-back. Control-native features count; skip only chrome with nothing
   meaningful to drive.
 - agtermCore and the app stay agent-agnostic: features hang off agterm's own events (status, holds, notifications),
   never an agent's name. Agent-specific knowledge lives in the hook adapters the installers write and in the hidden
-  agtermctlKit commands they exec: `agent-question` parses Claude's hook payload and transcript there and hands
+  agtermctlKit commands they exec: `agent-question` parses Claude's hook payload there and hands
   agterm only a generic `ask.agent`.
 - A remote session, attached from another Mac or served by an agterm-server Linux host, is a normal view,
   not an extra.
@@ -91,6 +94,8 @@ C-boundary concurrency before changing the bridge.
 - A check that needs another app in front when an open event reaches a Debug instance (a URL or a Finder
   open) runs from a companion of this session in the live agterm, typed with `session type` and read with
   `session text`, never handed to Eugene.
+- With the phone leading a pane, run `agtermctl session lead --target <id> --socket <isolated>` on the Mac to show the
+  phone's take-back card; `session type` sends input without taking the lead.
 - Put nontrivial work in an isolated worktree and remove it after merge. See the build section for artifact
   links and cleanup.
 - Comments and docs are liabilities kept short. Keep only non-obvious constraints, rejected alternatives,
@@ -121,17 +126,19 @@ C-boundary concurrency before changing the bridge.
   - `scripts/test-ios.sh`: iPhone app tests on a simulator plus an unsigned device build; `scripts/setup-ios.sh` builds its
     libghostty-vt.
   - `make prep|build|run|release|deploy|test|test-app|test-ios|lint|clean`; `make dist VERSION=x.y.z [PUBLISH=1]`.
+- Text written into the phone's compose editor through accessibility in Device Hub does not reach its SwiftUI binding
+  until a real keystroke arrives; one arrow key after the write synced it.
 - `make lint` runs strict SwiftLint from the root. Root limits are 200-column lines, 1000-line source
   files, and 800-line types; test configs raise file/type limits to 2000 and inherit all other rules.
   Disabled/tuned rules reflect deliberate conventions. Zero findings are required.
-- Every change must build, pass `swift test`, `make test-app`, and `make lint`; a change touching `ios/` or `agtermCore`
-  also passes `make test-ios`.
+- The gate for every code change is all of `make test`, `make test-app` and `make lint`, run once at the end and never
+  narrowed to what changed; a change touching `ios/` or `agtermCore` also passes `make test-ios`.
+- XCUITests take the user's keyboard and focus, so they are not in the gate.
+  Run only the ones covering what the change touches (`-only-testing:<Target>/<Class>/<test>`), and only after asking.
+- An `-only-testing` filter naming a Swift Testing function needs its parentheses (`.../PaneSessionTests/name()`).
+  Without them that test is silently not run and the run passes on whatever else matched, so a mutation check misleads.
 - An intermittent CI failure is looked up in `docs/ci-flakes.md` by test name or log text before it is
   investigated, and gets an entry there once it is understood.
-- Run each gate ONCE, at the end, and scope everything else to what changed: a new or changed test runs
-  via `-only-testing:<Target>/<Class>/<test>`. Never re-run a whole XCUITest suite to verify a narrow
-  change; `agtermUITests/ControlAPIUITests` alone is 82 methods and about 7.5 minutes, and tells you
-  nothing the targeted run did not.
 - The app build's Bundle helper executables phase runs `swift build` on `agtermCore/.build`, so any SwiftPM
   process holding that directory (a hung `swift test` included) stalls `xcodebuild` there with no output;
   check `ps` for one before reading a quiet build as compiling.
@@ -152,6 +159,33 @@ C-boundary concurrency before changing the bridge.
 - For maintainer work, ask before splitting a touched long file, except in an autopilot run, which splits
   it as needed and names the split in its report; never raise limits reflexively.
   Contributors need not refactor preexisting length; mention it without blocking or suggesting a limit bump.
+
+## Tests
+
+Slow and worthless tests are one of this project's main problems.
+The goal is to test what really needs testing, and to do it fast; coverage is a metric, never a target.
+This section overrides every general rule, plan or checklist that asks for tests by default: a test for each new
+function, branch or parameter, or a coverage percentage.
+
+- Add a test only when you can name the failure a user would suffer and why nothing else would show it:
+  lost or replayed work, a crossed security boundary, a break with an older peer, script or file, a race, hang or leak,
+  input reaching the wrong place, a setup Eugene does not run (Linux, fish, other layouts and agents), or a shipped bug
+  with a non-obvious cause. A review finding is not a shipped bug. Adding no test is a normal answer.
+- Never test wording, labels, defaults, layout numbers, that a command calls a mock, every field, flag or option,
+  one feature combined with another, or an encode and decode by the same build.
+  Bytes an older build wrote, and the one predicate that routes input between layers, are worth testing.
+- Never assert at a second layer what a cheaper one already sees. Extend an existing test before adding one, and write it
+  in `agtermCore` unless the failure needs a real view, web view or process. A new UI test replaces an old one.
+- A test takes well under half a second: no fixed sleep, no real timeout waited out, no process or web view it can do
+  without. Drive the clock or the tick instead.
+  One whose failure only a real process, view or elapsed time shows may take longer, with every wait bounded.
+- When you touch a test file, delete what is not worth keeping by the rules above and speed up what is slow.
+  A failing test worth keeping is fixed in the code.
+- `d79ac01c` is the last commit with the roughly 10,400 tests removed since.
+  When a bug gets past the tests, look there for one that would have caught it (`git grep -n <symbol> d79ac01c -- '*Tests*'`)
+  and bring it back if it meets the rules above, cut down to that failure.
+- Time limits on a developer Mac: `make test` one minute, `make test-app` two, the UI suite five.
+  A change that breaks one cuts or speeds up tests before it ships.
 
 ## Protect the live terminal
 
@@ -223,7 +257,7 @@ C-boundary concurrency before changing the bridge.
 
 ## Cross-surface contracts
 
-- A new user action is incomplete until protocol, dispatcher, CLI, and protocol/end-to-end tests exist.
+- A new user action is incomplete until its protocol, dispatcher, and CLI handling exist.
   Toolbar/footer, menu, and control share the same action/store seam. Call out genuine visual-only exemptions.
 - A state-setting command must expose its result on `ControlSessionNode`, window node, or tree top level.
   Examples include background, unseen, status and overrides, flag, split focus/ratio, overlay size,
@@ -263,6 +297,9 @@ C-boundary concurrency before changing the bridge.
   Edge cases, minor bugs, and other small findings never block the PR: approve and merge, leaving a note
   for the contributor. That note is where a recipe finding ends: never file it in `docs/backlog/`, which
   is for code the project owns, and never edit a recipe's prose unprompted.
+- A custom command or recipe ends every outcome the user would wonder about (success, refusal, failure) in a HUD or
+  notification. Its output goes nowhere, so a printed error or an exit status is a silent failure.
+  When the session it reports to may be gone, fall back to a notification that needs no session.
 - A recipe's Limits list only what the recipe causes or cannot do, never general agent behavior.
   State what the recipe guarantees before a side effect, so the side effect never reads as misrouting.
 - agterm runs only on macOS, so POSIX portability is never a finding by itself. A shellcheck SC3xxx on a

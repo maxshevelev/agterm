@@ -7,8 +7,7 @@ struct SessionsView: View {
     let host: Host
     let link: HostLink
     let sessions: HostSessions
-    /// show pushes an opened pane.
-    let show: (PaneSession) -> Void
+    let show: (HostSessions.Opened) -> Void
     @State private var asked: SessionList.Row?
     /// within is the recent filter's span in minutes, nil while the list shows every session.
     @State private var within: Int?
@@ -139,7 +138,7 @@ struct SessionsView: View {
 
     private func open(_ id: UUID, window: UUID?, pane: UUID?) {
         asked = nil
-        if let opened = sessions.openPane(id, window: window, pane: pane) { show(opened) }
+        if let opened = sessions.open(id, window: window, pane: pane) { show(opened) }
     }
 
     /// banner says why a list on screen is dimmed while it is being reached again; a refusal or a stopped link is not that.
@@ -260,7 +259,7 @@ private struct WindowHeader: View {
     private var label: some View {
         HStack(spacing: 8) {
             Text(catalog.name ?? "").font(.title3.bold()).foregroundStyle(Color(uiColor: .label)).lineLimit(1)
-            if catalog.fresh, let worst = catalog.snapshot.flatMap(SessionList.worst) { StatusMark(state: worst) }
+            if catalog.fresh, let worst = catalog.snapshot.flatMap(SessionList.worst) { StatusMark(status: worst) }
             Spacer(minLength: 0)
             if foldable { FoldChevron(folded: folded) }
         }
@@ -413,12 +412,21 @@ private struct SessionRow: View {
             .accessibilityIdentifier("sessions-row-\(row.name)")
     }
 
+    private var symbol: String {
+        if row.page { return "list.bullet.rectangle" }
+        return switch row.split {
+        case .leftRight: "rectangle.split.2x1"
+        case .topBottom: "rectangle.split.1x2"
+        case nil: "terminal"
+        }
+    }
+
     private var label: some View {
         HStack(spacing: 8) {
-            TintedIcon(symbol: row.flagged ? "terminal.fill" : "terminal", tint: row.tint)
+            TintedIcon(symbol: row.flagged ? "\(symbol).fill" : symbol, tint: row.tint)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text(row.name)
+                    Text(row.parentName.map { "\($0) › \(row.name)" } ?? row.name)
                         .foregroundStyle(row.ended ? Color(uiColor: .secondaryLabel) : TintedIcon.color(row.tint, part: .name) ?? Color(uiColor: .label))
                     if let window = row.windowName {
                         Text(window).font(.caption).foregroundStyle(Color(uiColor: .secondaryLabel)).lineLimit(1)
@@ -438,7 +446,7 @@ private struct SessionRow: View {
                     .font(.caption).foregroundStyle(Color(uiColor: .secondaryLabel)).lineLimit(1)
             }
             if let status = row.status, status.state != .idle {
-                StatusMark(state: status.state, color: status.color)
+                StatusMark(status: status)
             }
         }
         .padding(.leading, CGFloat(row.depth) * 20)

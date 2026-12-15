@@ -9,10 +9,6 @@ paths:
   - "agtermCore/Sources/agtermCore/PaletteCatalog.swift"
   - "agtermCore/Sources/agtermCore/RecencyStack.swift"
   - "agtermCore/Sources/agtermCore/Fuzzy.swift"
-  - "agtermUITests/MenuUITests.swift"
-  - "agtermUITests/PaletteUITests.swift"
-  - "agtermUITests/SessionNavUITests.swift"
-  - "agtermUITests/SessionSwitcherUITests.swift"
   - "agtermUITests/SplitUITests.swift"
   - "agtermTests/DockMenuTests.swift"
 ---
@@ -51,11 +47,12 @@ paths:
 - `toggleQuickTerminal` gates on all `uiActionsEnabled`, including terminal zoom and dashboard.
   Control drives `QuickTerminalController.shared` directly, there being one panel per app. The titlebar
   button is replaced by dashboard chrome, which hides an open quick terminal before showing the grid.
-- Every new action must satisfy the control contract in [[control-api]]: protocol, dispatch, CLI, and
-  protocol/end-to-end tests. Do not restate per-action audits here.
+- Every new action must satisfy the control contract in [[control-api]]: protocol, dispatch and CLI.
+  Do not restate per-action audits here.
 - File ▸ Attach Remote… picks among `remotes.conf` entries (`destination [label]`, parsed by
-  `parseRemotesConf`) in the window picker, skipping the question for a single entry, and is disabled when
-  the file lists none (`PaletteContext.hasRemotes`). It is `BuiltinAction.attachRemote`, default
+  `parseRemotesConf`) other than this Mac (`RemotesWatcher.others`, [[control-api]] `remote.list`) in the window
+  picker, skipping the question for a single entry, and is disabled when no other entry is left
+  (`PaletteContext.hasRemotes`). It is `BuiltinAction.attachRemote`, default
   Command-Shift-R, with a palette row. `RemotesWatcher` re-reads on file and directory events
   and banners once when an edit turns a clean file into one with bad lines or an unreadable one,
   because SwiftUI rebuilds `Commands` on its own schedule and a read in the menu body would go stale.
@@ -74,8 +71,9 @@ paths:
   It and the other three Edit items need `hasActiveSession` and are `terminalOnly`: a page holds the overlay slot
   their editor opens in.
 - File ▸ Attach Remote Attention… (`attach_remote_attention`, default Command-Option-Shift-R) is the same flow under
-  `RemoteAttachScope.attention`: only sessions reporting a status, in `attentionRank` order with the origin's order
-  inside a rank, companion labels named from the full listing. It shares Attach Remote's enablement and `localOnly`.
+  `RemoteAttachScope.attention`: only sessions reporting a status, in `attentionRank` order and inside a rank each window's
+  top-level sessions before its workspace sessions, companion labels named from the full listing.
+  It shares Attach Remote's enablement and `localOnly`.
   The four host actions sit between two dividers in File; Detached Sessions… stays with Open Recent.
 - File ▸ Open Remote Window… uses the same host list and picker, then a second pick of the Mac's open windows
   when the host is a Mac with several (`AppActions+RemoteAttach`, `RemoteOriginWindow`); one window or an
@@ -352,7 +350,7 @@ paths:
   palette dismissal. `renamePending` suppresses terminal focus restoration for about 0.6 seconds.
 - Ctrl-Tab snapshots `sessionRecency` and cycles without reordering until commit. Limit candidates to 10
   while retaining 100 history entries. Persist optional recency, drop stale IDs, and float restored
-  selection on load (#110). Host-free tests cover the cap because XCUITest releases Control.
+  selection on load (#110).
 - Use app-wide key-down and flags-changed monitors for Ctrl-Tab, reverse, Esc, and release-to-commit.
   The overlay has no focusable control, so terminal first responder remains.
 
@@ -367,5 +365,4 @@ paths:
 - Bell lists all non-idle sessions across open windows, current included. Selection uses the same
   pane-aware reveal as the palette; see [[notifications]] for the cross-window raise.
 - Popover opens are keep-in-sync exempt. Synthesized XCUITest clicks inside `NSPopover` do not fire the
-  SwiftUI button, though real clicks do; tests verify open/list contents, while selection is manual plus
-  host-free API coverage.
+  SwiftUI button, though real clicks do, so selection is checked by hand.

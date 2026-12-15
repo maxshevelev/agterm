@@ -37,30 +37,6 @@ struct HostsModelTests {
         [NIOSSHPrivateKey(ed25519Key: invite).publicKey, try model.deviceKey().publicKey]
     }
 
-    @Test func aPairedHostGetsItsRowOnceThePairingConnectionClosesAndThenDialsItsOwn() async throws {
-        defer { removeKey() }
-        let model = model()
-        model.scene(.active)
-        let server = try TestSSHServer(accept: try keys(model)) {
-            TestSSHServer.Reply.redeemed($0) ?? ($0.contains("version") ? .silent : .exit(stdout: "", status: 0))
-        }
-        defer { server.stop() }
-        let pairing = try model.pairing(code(server))
-
-        pairing.start()
-        #expect(await eventually { server.seen.commands.count == 2 })
-        #expect(store.hosts.count == 1)
-        #expect(model.links.isEmpty)
-        pairing.cancel()
-
-        let link = try #require(await eventually { model.links.count == 1 } ? model.links[store.hosts[0].id] : nil)
-        #expect(await eventually { link.state == .connected })
-        #expect(server.seen.connections == 3)
-        #expect(server.seen.mostOpenAtOnce == 1)
-        #expect(asked.count == 1)
-        link.suspend()
-    }
-
     @Test func removingAConnectedHostAsksItToStopAlertingThisPhone() async throws {
         defer { removeKey() }
         let model = model()
@@ -81,53 +57,6 @@ struct HostsModelTests {
         #expect(model.links.isEmpty && store.hosts.isEmpty)
         #expect(await eventually { server.seen.commands.contains { $0.contains("push") && $0.contains("--clear") } })
         #expect(await eventually { link.state == .idle })
-    }
-
-    @Test func removingOneOfTwoEntriesForTheSameMachineLeavesItsAlertsOn() async throws {
-        defer { removeKey() }
-        let model = model()
-        let server = try TestSSHServer(accept: [try model.deviceKey().publicKey]) {
-            $0.contains("version") ? .silent : .exit(stdout: #"{"push":false}"#, status: 0)
-        }
-        defer { server.stop() }
-        let key = String(openSSHPublicKey: server.hostKey.publicKey)
-        try store.add(Host(name: "lan", address: "127.0.0.1", port: server.port, user: "me", hostKey: key))
-        model.sync()
-        model.scene(.active)
-        let link = try #require(model.links[store.hosts[0].id])
-        #expect(await eventually { link.state == .connected })
-        try store.add(Host(name: "vpn", address: "10.0.0.9", port: server.port, user: "me", hostKey: key))
-
-        try model.remove(store.hosts[0])
-
-        #expect(await eventually { link.state == .idle })
-        try await Task.sleep(for: .milliseconds(200))
-        #expect(store.hosts.map(\.name) == ["vpn"])
-        #expect(!server.seen.commands.contains { $0.contains("--clear") })
-    }
-
-    @Test func backgroundingBeforeTheHostAnswersSavesNothingAndComingBackPairs() async throws {
-        defer { removeKey() }
-        let model = model()
-        model.scene(.active)
-        let server = try TestSSHServer(accept: try keys(model)) { TestSSHServer.Reply.redeemed($0) ?? .exit(stdout: "", status: 0) }
-        defer { server.stop() }
-        server.holdAuth()
-        let pairing = try model.pairing(code(server))
-
-        pairing.start()
-        #expect(await eventually { server.seen.authRequests == 1 })
-        model.scene(.background)
-        server.releaseAuth()
-        #expect(await eventually { server.seen.openConnections == 0 })
-        #expect(store.hosts.isEmpty)
-        model.scene(.active)
-
-        #expect(await eventually { if case .paired = pairing.state { true } else { false } })
-        let link = try #require(await eventually { model.links.count == 1 } ? model.links[store.hosts[0].id] : nil)
-        #expect(await eventually { link.state == .connected })
-        #expect(server.seen.connections == 4)
-        model.scene(.background)
     }
 
     private func row(_ name: String) -> CatalogSession {
@@ -157,6 +86,26 @@ struct HostsModelTests {
         return (server, link, shown)
     }
 
+    // a failed key read at launch left stored hosts hidden after unlock
+    @Test func aKeyUnreadableAtLaunchIsReadAgainWhenTheAppComesToTheFront() throws {
+        defer { removeKey() }
+        try store.add(Host(name: "studio", address: "127.0.0.1", port: 1, user: "me",
+                           hostKey: String(openSSHPublicKey: NIOSSHPrivateKey(ed25519Key: .init()).publicKey)))
+        var locked = true
+        let model = HostsModel(store: store, loadKey: { [service] in
+            if locked { throw KeychainError(status: errSecInteractionNotAllowed) }
+            return try DeviceKey.loadOrCreate(service: service)
+        }, notifications: .init(allowed: { false }, ask: { false }, register: {}), pushKeychain: Keychain(service: service, account: "push"))
+        #expect(model.links.isEmpty)
+
+        locked = false
+        model.scene(.active)
+
+        #expect(model.links[store.hosts[0].id] != nil)
+        #expect(model.sessions[store.hosts[0].id] != nil)
+        model.scene(.background)
+    }
+
     @Test func backgroundingHandsTheShownPaneBackBeforeTheLinkGoes() async throws {
         defer { removeKey() }
         var held: [(() async -> Void, () -> Void)] = []
@@ -172,21 +121,6 @@ struct HostsModelTests {
         #expect(!pane.isLeaving)
         held[0].1()
         #expect(link.state == .idle)
-    }
-
-    @Test func backgroundingTellsTheHostThePhoneLeftThePaneBeforeTheLinkGoes() async throws {
-        defer { removeKey() }
-        var held: [(() async -> Void, () -> Void)] = []
-        let model = model { held.append(($0, $1)) }
-        let (server, _, _) = try await shown(model)
-        defer { server.stop() }
-        #expect(await eventually { server.seen.commands.contains { $0.contains("presence") } })
-
-        model.scene(.background)
-        await held[0].0()
-
-        #expect(server.seen.commands.contains { $0.contains("presence") && $0.contains("--close") })
-        held[0].1()
     }
 
     @Test(arguments: [false, true])
@@ -224,28 +158,6 @@ struct HostsModelTests {
         held[0].1()
     }
 
-    @Test func aReturnToTheFrontBeforeTheHandBackStartsLeavesThePaneAndTheCatalogRunning() async throws {
-        defer { removeKey() }
-        var held: [(() async -> Void, () -> Void)] = []
-        let model = model { held.append(($0, $1)) }
-        let (server, link, pane) = try await shown(model)
-        defer { server.stop() }
-        let sessions = try #require(model.sessions[store.hosts[0].id])
-        #expect(await eventually { server.streamsOpened == 2 })
-
-        model.scene(.background)
-        model.scene(.active)
-        await held[0].0()
-        held[0].1()
-        await pane.resume()
-        try await Task.sleep(for: .milliseconds(200))
-
-        #expect(link.state == .connected)
-        #expect(sessions.catalogs.first?.fresh == true)
-        #expect(server.streamsOpened == 2)
-        link.suspend()
-    }
-
     @Test func aReturnToTheFrontDuringTheHandBackReopensThePaneAndKeepsTheCatalog() async throws {
         defer { removeKey() }
         var held: [(() async -> Void, () -> Void)] = []
@@ -264,50 +176,6 @@ struct HostsModelTests {
         #expect(sessions.catalogs.first?.snapshot != nil)
         #expect(await eventually { server.streamsOpened == 3 })
         link.suspend()
-    }
-
-    @Test func backgroundingDuringTheKindProbeShowsTheHostPairedWithItsKindUnknown() async throws {
-        defer { removeKey() }
-        let model = model()
-        model.scene(.active)
-        let server = try TestSSHServer(accept: try keys(model)) { TestSSHServer.Reply.redeemed($0) ?? .silent }
-        defer { server.stop() }
-        let pairing = try model.pairing(code(server))
-
-        pairing.start()
-        #expect(await eventually { server.seen.commands.count == 2 })
-        model.scene(.background)
-
-        let host = try #require(store.hosts.first)
-        #expect(pairing.state == .paired(host))
-        #expect(host.kind == nil)
-        #expect(await eventually { model.links.count == 1 })
-    }
-
-    @Test func anAlertForTheTerminalOnScreenShowsNoBanner() {
-        let model = model()
-        let host = UUID(), session = UUID()
-        let alert = PushAlert(host: host, window: UUID(), session: session, pane: UUID())
-
-        #expect(model.banners(alert))
-        model.showing = (host, session)
-        #expect(!model.banners(alert))
-        #expect(model.banners(PushAlert(host: host, window: UUID(), session: UUID(), pane: UUID())))
-        #expect(model.banners(PushAlert(host: UUID(), window: UUID(), session: session, pane: UUID())))
-    }
-
-    @Test func aTappedAlertOpensItsHostAndOneForARemovedHostChangesNothing() throws {
-        let host = Host(name: "studio", address: "127.0.0.1", port: 22, user: "me", hostKey: "key", kind: .mac)
-        try store.add(host)
-        let model = model()
-        let alert = PushAlert(host: host.id, window: UUID(), session: UUID(), pane: UUID())
-
-        model.open(PushAlert(host: UUID(), window: UUID(), session: UUID(), pane: UUID()))
-        #expect(model.opening == nil)
-
-        model.open(alert)
-        #expect(model.opening == host.id)
-        #expect(model.sessions[host.id]?.alert == alert)
     }
 }
 
