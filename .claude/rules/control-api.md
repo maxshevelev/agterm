@@ -256,7 +256,8 @@ renumbering. Do not reintroduce a count anywhere.
   `ask.open`, `ask.agent`, `ask.result`, `ask.cancel`, `question.answer`, `question.presence`
 - `quick`, `quick.type`, `quick.text`
 - `msg.send`, `msg.read`, `msg.ack`
-- `sidebar`, `sidebar.mode`, `sidebar.flagged-layout`, `sidebar.density`, `sidebar.expand`, `sidebar.collapse`, `sidebar.width`,
+- `sidebar`, `sidebar.mode`, `sidebar.flagged-layout`, `sidebar.density`, `sidebar.workspace-weight`, `sidebar.expand`,
+  `sidebar.collapse`, `sidebar.width`,
   `notify`
 - `font.inc`, `font.dec`, `font.reset`
 - `window.new`, `.list`, `.select`, `.go`, `.close`, `.rename`, `.delete`, `.resize`, `.move`, `.zoom`,
@@ -319,9 +320,13 @@ relay registrations keyed by the phone key's base64, 0600, replaced by rename un
 not a managed phone is refused, and `reconciled` drops keys no longer in `authorized_keys` at each send, so
 `phone remove` ends alerts with no second write. `phone list --json` reads `push` from the book.
 `PhonePush` owns the episode rule: an episode runs from a session's first held question or first turn into `blocked`
-until it has no hold and is not blocked, and only its first event alerts, when the store builds a `Target` (live
-session, no phone has the pane open) both before and after the host's `paneQuiet`, for the same pane. `paneQuiet` and the
-Mac's pane check count an attached Mac as viewing only through `view.report`: its tick reports the origin panes it
+until it has no hold and is not blocked, and alerts at most once, when the store builds a `Target` (live
+session, no phone has the pane open) both before and after the host's `paneQuiet`, for the same pane.
+A session that alerted less than `PhonePush.repeatQuiet` ago stays quiet unless the target holds a question other than
+the one last alerted; a muted episode retries when a hold arrives in it, and only an alert the relay accepted for a phone
+starts the quiet period, while one still in flight mutes plain blocks and
+the same question.
+`paneQuiet` and the Mac's pane check count an attached Mac as viewing only through `view.report`: its tick reports the origin panes it
 shows while in use, repeated every `viewRefresh` and honored for `PresentationHub.viewLife`, since an attached Mac keeps
 every row's stream and daemon open.
 Delivery also waits on `PhonePush.away`, and hold admission uses the same check (`ControlServer.macsAway` on a Mac): the host's own `macInUse` on a Mac (`MacActivity` with the
@@ -559,7 +564,8 @@ It reads `lastAppliedIsDark`. Refuse it outside XCUITest; provide no CLI or skil
   A claim, an expired token, an unanswered reply or EOF ends only that view,
   never `endRemotePage`; `HtmlOverlayReleases.onServedRelease` at the page's final release ends every view, so a
   soft-closed page keeps serving through undo. URL pages get the same channel for lifetime only (no bridge), and a
-  loopback URL is refused at both ends. `zmx tree` lists a page companion with no panes when its parent is listed; the
+  loopback URL is refused at both ends. A markdown page row's offer and channel carry its link grant; a viewer before
+  v0.41 cannot decode a markdown source and fails that attach, accepted rather than negotiated. `zmx tree` lists a page companion with no panes when its parent is listed; the
   Attach Remote picker hides those rows, and `zmx attach` places one only under the single row bound to its parent.
   A top-level page is a group root: listed with no panes and its `companions`, offered by the picker, and attached by
   `zmx attach` or `zmx.attach.group` as a top-level replica row (`addReplicaPageRoot`) in the destination workspace,
@@ -654,11 +660,12 @@ It reads `lastAppliedIsDark`. Refuse it outside XCUITest; provide no CLI or skil
   window's zoom target, and never refuses a zoom hide, which stays idempotent.
 - `AppStore.closeOverlay` on a page session closes the session before slot teardown; the strip X and ⌘W go
   through `AppActions.closeSession`, so they keep the close confirmation and the grace-period undo.
-- A local page row is saved with a `PageSnapshot` (file or URL, its options) once its page is placed, so the
+- A local page row is saved with a `PageSnapshot` (file, URL or markdown file, its options) once its page is placed, so the
   save inside `addSession` leaves it out and `addPageCompanion` saves after the open; a replica row never is.
   It writes no pane identity, and `persistedClaims` and `PaneIdentityInventory.upgrade` skip it as
   `locallyManagedPaneIdentities` does. `openRestoredPages` reopens it after its group is placed, in every
   restart mode and on a Recent Closed reopen, with no source check: a failed load is the row's failed state.
+  A markdown row's link grant is not saved but computed again from its path, as a fresh open of it would.
 - A saved `page` key that does not decode, in any shape, restores as `HtmlSource.unreadable`: a page row in the
   failed state with no pane identity, saved back as `{"unreadable": reason}`, never shared with another Mac.
   An absent or null page value restores a terminal.
@@ -1922,6 +1929,8 @@ It reads `lastAppliedIsDark`. Refuse it outside XCUITest; provide no CLI or skil
   `ControlActions` conformer gets the unsupported-host default.
 - `sidebar.density default|compact|toggle` follows the same app-wide contract through
   `SettingsModel.setSidebarDensity`; `toggle` flips between the two, and the read-back is top-level `sidebarDensity`.
+- `sidebar.workspace-weight light|regular|medium|semibold|bold` does the same through
+  `SettingsModel.setSidebarWorkspaceWeight`; the weight is required, and the read-back is top-level `sidebarWorkspaceWeight`.
 - `sidebar.expand` and `.collapse` target optional open window, post object-scoped store notifications, and
   no-op under the flat flagged list. Collapse preserves/scrolls active workspace. GUI forms are frontmost only.
 - `sidebar.width <points>` targets an optional open window, unlike frontmost-only `sidebar`/`sidebar.mode`:
@@ -2620,6 +2629,14 @@ It reads `lastAppliedIsDark`. Refuse it outside XCUITest; provide no CLI or skil
   One negotiated kind, `PresentationHub.nameKind`, covers the `name` frame, `snapshot.name`, `rename` and
   `rename.result`; the hub strips `snapshot.name` for a viewer without it. Once a name arrives, `dropCopiedName`
   clears a `customName` equal to the attach label.
+- The host's terminal look travels as `PresentationAppearance` (`snapshot.appearance` and the `appearance` frame),
+  only to a phone listing `PresentationHub.appearanceKind`: a Mac viewer draws with its own config.
+  `GhosttyApp.presentationAppearance` builds it on the side the Mac shows; `ControlServer.phoneAppearance` publishes
+  it on attach and on each `.agtermAppearanceChanged` while `phonesUseTheme` is on, and `PresentationAppearance.empty`
+  otherwise, which withdraws a look already sent without a frame a 0.47.1 phone cannot read; the hub sends only a
+  change. agterm-server sends none. Without a look the phone draws iOS's own light or dark colors
+  (`PresentationAppearance.phone`). The phone applies a look as libghostty-vt defaults, so a program's OSC colors and
+  DECSCUSR still win, and sets the cursor defaults only when they change, since either setter undoes DEC mode 12.
 - A rename of an attached terminal row goes through `AppStore.renameSession(_:to:origin:)`: local for a page, an
   observer, a pre-stream binding, or a connected origin without the kind; refused `notConnected` with no client or
   with a stream that is connecting or failed, checked before the kind, and `notPresenter` unless this Mac presents
@@ -2754,8 +2771,8 @@ It reads `lastAppliedIsDark`. Refuse it outside XCUITest; provide no CLI or skil
   only those inside each document's own folder, so a picture symlinked out of its subfolder shows remotely and
   falls to alt text locally. The grant rides `PresentationPage.markdownLinks` only to a presenter listing
   `PresentationHub.pageLinksKind`; any other gets `HtmlOverlay.withoutLinks()` in the request and in the record the
-  claim serves from, since an older presenter would fetch the original spelling and `.md` pictures. A markdown or
-  text page companion of a remote parent stays refused.
+  claim serves from, since an older presenter would fetch the original spelling and `.md` pictures. A text page
+  companion of a remote parent stays refused.
 - An accepting page (`--accept-files`, `HtmlOverlay.acceptFiles`, read back as `htmlOverlays[].acceptFiles`) goes only
   to a presenter listing `PresentationHub.pageAcceptKind` (`page.accept`). `presenterShows(_:log:accepts:owner:)`
   is the Boolean gate for presentation offers and moves; the Mac and agterm-server open preflights

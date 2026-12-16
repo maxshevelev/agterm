@@ -76,6 +76,20 @@ public enum SidebarDensity: String, Codable, Sendable, CaseIterable {
     }
 }
 
+/// SidebarWorkspaceWeight is the font weight of sidebar workspace names; `regular` matches session names.
+public enum SidebarWorkspaceWeight: String, Codable, Sendable, CaseIterable {
+    case light
+    case regular
+    case medium
+    case semibold
+    case bold
+
+    /// displayName is the Settings picker's label for the value.
+    public var displayName: String {
+        self == .medium ? "Medium (default)" : rawValue.capitalized
+    }
+}
+
 /// SessionInfoDisplay is where the sidebar draws a session's info line: in every sidebar view, only in the
 /// flagged view, or nowhere. It gates drawing alone; the line, its expiry and its read-back stay either way.
 /// App-wide. Raw-stored, resolved by `effectiveSessionInfoDisplay`.
@@ -541,6 +555,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var sessionInfoDisplay: String?
     /// sidebarDensity is the raw `SidebarDensity`; nil = default. Resolved by `effectiveSidebarDensity`.
     public var sidebarDensity: String?
+    /// sidebarWorkspaceWeight is the raw `SidebarWorkspaceWeight`; nil = medium.
+    public var sidebarWorkspaceWeight: String?
     /// Raw `LinkOpenMode`; nil = browser. Resolved by `effectiveLinkOpenMode`.
     public var linkOpenMode: String?
     /// terminalInputSource is the keyboard input source id selected while an agterm window has the keyboard;
@@ -558,6 +574,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
     /// macIdleMinutes is how long without keyboard or mouse input this Mac counts as away for the phone, nil for no
     /// inactivity timer; read it through `effectiveMacIdleMinutes`.
     public var macIdleMinutes: Int?
+    /// phonesUseTheme is whether phones draw sessions in the theme and cursor this Mac uses; nil/false = off, where
+    /// a phone follows its own light or dark mode.
+    public var phonesUseTheme: Bool?
     /// pairingSshd is the non-standard ssh server Add Phone pairs through, nil for the system sshd; read it through
     /// `resolved`, since a disabled entry keeps its fields.
     public var pairingSshd: PairingSshd?
@@ -592,8 +611,10 @@ public struct AppSettings: Codable, Equatable, Sendable {
                 linkOpenMode: String? = nil, terminalInputSource: String? = nil,
                 htmlOverlayZoom: Double? = nil, welcomeShown: Bool? = nil, sessionInfoDisplay: String? = nil,
                 sidebarDensity: String? = nil, inputSourceMode: String? = nil, macIdleMinutes: Int? = nil,
-                pairingSshd: PairingSshd? = nil) {
+                pairingSshd: PairingSshd? = nil, sidebarWorkspaceWeight: String? = nil, phonesUseTheme: Bool? = nil) {
+        self.sidebarWorkspaceWeight = sidebarWorkspaceWeight
         self.macIdleMinutes = macIdleMinutes
+        self.phonesUseTheme = phonesUseTheme
         self.pairingSshd = pairingSshd
         self.inputSourceMode = inputSourceMode
         self.sessionInfoDisplay = sessionInfoDisplay
@@ -853,6 +874,11 @@ public struct AppSettings: Codable, Equatable, Sendable {
     /// The resolved sidebar density: the explicit `sidebarDensity` when a KNOWN raw value, else `standard`.
     public var effectiveSidebarDensity: SidebarDensity {
         sidebarDensity.flatMap(SidebarDensity.init(rawValue:)) ?? .standard
+    }
+
+    /// effectiveSidebarWorkspaceWeight is the weight the sidebar draws: medium for nil or an unknown raw value.
+    public var effectiveSidebarWorkspaceWeight: SidebarWorkspaceWeight {
+        sidebarWorkspaceWeight.flatMap(SidebarWorkspaceWeight.init(rawValue:)) ?? .medium
     }
 
     /// The outline row height: the clamped point size plus the density's vertical padding, so the default

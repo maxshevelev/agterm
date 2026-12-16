@@ -19,22 +19,39 @@ struct PaneView: View {
                 ReconnectingBanner(text: "Reconnecting… input paused.").accessibilityIdentifier("pane-reconnecting")
             }
             ZStack {
-                // the terminal keeps its size under a page, so hiding or showing one never resizes the pty
-                VStack(spacing: 0) {
-                    ZStack {
-                        TerminalView(screen: pane.screen, keyboard: keyboard && pane.inputOpen && compose.open == nil,
-                                     showKeyboard: { if pane.inputOpen { keyboard = true } },
-                                     zoomable: { pane.resizable }, grid: { pane.grid(cols: $0, rows: $1) })
-                        .opacity(pane.phase == .live && pane.ask == nil ? 1 : 0.35)
-                        if pane.phase == .opening { ProgressView().controlSize(.large) }
+                ZStack {
+                    // the terminal keeps its size under a page, so hiding or showing one never resizes the pty
+                    VStack(spacing: 0) {
+                        ZStack {
+                            TerminalView(screen: pane.screen, keyboard: keyboard && pane.inputOpen && compose.open == nil,
+                                         covered: covered || compose.open != nil,
+                                         showKeyboard: { if pane.inputOpen { keyboard = true } },
+                                         zoomable: { pane.resizable }, grid: { pane.grid(cols: $0, rows: $1) })
+                            .opacity(pane.phase == .live && pane.ask == nil ? 1 : 0.35)
+                            if pane.phase == .opening { ProgressView().controlSize(.large) }
+                        }
+                        .anchorPreference(key: TerminalArea.self, value: .bounds) { $0 }
+                        KeyRow(screen: pane.screen, keyboard: $keyboard)
                     }
-                    KeyRow(screen: pane.screen, keyboard: $keyboard)
+                    .allowsHitTesting(pageBar.covering == nil)
+                    .accessibilityHidden(pageBar.covering != nil)
+                    VStack(spacing: 0) {
+                        PageLayer(pages: pane.pages, interactive: pane.pageInput) { pane.screen.pageTheme(background: $0) }
+                        pageBar.navigation
+                    }
                 }
-                .allowsHitTesting(pageBar.covering == nil)
-                .accessibilityHidden(pageBar.covering != nil)
-                VStack(spacing: 0) {
-                    PageLayer(pages: pane.pages, interactive: pane.pageInput) { pane.screen.pageTheme(background: $0) }
-                    pageBar.navigation
+                // the HUD sits above pane pages, as on the Mac, but stays clear of the key bar
+                .overlayPreferenceValue(TerminalArea.self) { area in
+                    if let area, let hud = pane.hud {
+                        GeometryReader { proxy in
+                            let rect = proxy[area]
+                            HudPanel(spec: hud.spec, theme: pane.screen.pageTheme(background: nil),
+                                     fontSize: TerminalFontSize.stored(in: .standard))
+                                .frame(width: rect.width, height: rect.height)
+                                .offset(x: rect.minX, y: rect.minY)
+                        }
+                        .allowsHitTesting(false)
+                    }
                 }
                 if let card { card.padding() }
                 if let ask = pane.ask {
@@ -42,7 +59,12 @@ struct PaneView: View {
                 }
             }
         }
-        .background(Color.black)
+        .background(Color(uiColor: UIColor(agtermHex: pane.screen.look.background ?? "") ?? .systemBackground))
+        .preferredColorScheme(pane.screen.hostDark.map { $0 ? .dark : .light })
+        .onChange(of: SystemAppearance.shared.dark, initial: true) { pane.screen.systemDark = $1 }
+        // while the host's look sets the scheme no flip of the iPhone's own reaches SystemAppearanceSync
+        .onChange(of: pane.screen.hostDark) { SystemAppearance.shared.refresh() }
+        .onDisappear { SystemAppearance.shared.refresh() }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .principal) {
@@ -71,7 +93,7 @@ struct PaneView: View {
             }), pane: pane)
         }
         // a card or page sits under the sheet and its buttons are the way out, so the sheet gives way and keeps the draft
-        .onChange(of: pane.ask != nil || card != nil || pane.pages.covering != nil) { _, covered in if covered { compose.yield() } }
+        .onChange(of: covered) { _, covered in if covered { compose.yield() } }
         .onChange(of: pane.phase) { _, phase in
             guard !pane.reachedLive, let reason = Self.openFailure(phase, pane: pane) else { return }
             sessions.notice = reason
@@ -79,6 +101,8 @@ struct PaneView: View {
         }
         .onDisappear { [pane, sessions] in Task { await sessions.closePane(pane) } }
     }
+
+    private var covered: Bool { pane.ask != nil || card != nil || pane.pages.covering != nil }
 
     private var pageBar: PageBar { PageBar(pages: pane.pages, interactive: pane.pageInput) }
 
@@ -208,4 +232,10 @@ struct PaneCard: View {
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
         .accessibilityIdentifier("pane-card")
     }
+}
+
+/// TerminalArea is where the terminal sits on the pane screen.
+private struct TerminalArea: PreferenceKey {
+    static let defaultValue: Anchor<CGRect>? = nil
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) { value = value ?? nextValue() }
 }

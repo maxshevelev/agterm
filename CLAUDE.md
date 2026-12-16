@@ -128,6 +128,12 @@ C-boundary concurrency before changing the bridge.
   - `make prep|build|run|release|deploy|test|test-app|test-ios|lint|clean`; `make dist VERSION=x.y.z [PUBLISH=1]`.
 - Text written into the phone's compose editor through accessibility in Device Hub does not reach its SwiftUI binding
   until a real keystroke arrives; one arrow key after the write synced it.
+- A simulator build made with `CODE_SIGNING_ALLOWED=NO` has no keychain access, so pairing fails with `KeychainError`
+  error 1. Build it without that flag; `ios/project.yml` signs simulator builds ad hoc.
+- Device Hub's shared clipboard copies the Mac's clipboard into the simulator and overrides `xcrun simctl pbcopy`,
+  an empty Mac clipboard included. Put a value on the Mac with `pbcopy`, then push it with Edit ▸ Send Clipboard.
+- A firewall such as Little Snitch rules on each simulator install path. After a reinstall, if sshd logs a connection and
+  sends its version string but receives nothing back, ask Eugene to check for a firewall prompt for the new app path.
 - `make lint` runs strict SwiftLint from the root. Root limits are 200-column lines, 1000-line source
   files, and 800-line types; test configs raise file/type limits to 2000 and inherit all other rules.
   Disabled/tuned rules reflect deliberate conventions. Zero findings are required.
@@ -142,6 +148,10 @@ C-boundary concurrency before changing the bridge.
 - The app build's Bundle helper executables phase runs `swift build` on `agtermCore/.build`, so any SwiftPM
   process holding that directory (a hung `swift test` included) stalls `xcodebuild` there with no output;
   check `ps` for one before reading a quiet build as compiling.
+- After an Xcode update, `make test-ios` can stall with no output at its `simctl list` step: Xcode's `simctl` is a
+  wrapper that runs `xcodebuild -runFirstLaunch` while the installed CoreSimulator is older than it expects, which sat
+  idle for 10 minutes in one run; ask Eugene to run it. The unsigned device build in `scripts/test-ios.sh` needs no
+  simulator and still runs.
 - Every `xcodebuild` hosted run, `make test-app` or `-only-testing`, rewrites `agtermCore/Package.resolved`'s Sparkle
   pin and hash; `xcodebuild -showBuildSettings` rewrites the hash.
   Revert it with `git checkout -- agtermCore/Package.resolved` before committing; it is never part of a
@@ -199,6 +209,10 @@ function, branch or parameter, or a coverage percentage.
   A chat peer's copy ends “`chat.py say` replies excepted.”, since that is its only way to answer.
 - Never kill or relaunch the live app (`/Applications/agterm.app` or `~/Applications/agterm.app`).
   Never run `pkill agterm` or `osascript … to quit` (both also reach dev instances).
+  Never use System Events to drive a Debug instance.
+  Even a process lookup by Unix PID can end up acting on the live app.
+  For UI scripting, use `AXUIElementCreateApplication` with the verified Debug PID and act only on
+  its controls.
   Deployment replaces files but the user decides when to restart.
 - Manual Debug UI work uses a separate `open -n` instance with isolated state and short socket. Address
   its CLI with `--socket` after the subcommand. Stop only its known PID with SIGTERM; clean quit triggers

@@ -117,12 +117,13 @@ paths:
   status reset, Navigation (attention-includes-active, attention-across-windows, auto-follow), and Reset,
   and must not scroll. Key Mapping holds the keyboard layout and its mode,
   config directory, diagnostics, and Reload. Phones holds the paired phones, Add Phone…, Remove, the non-standard ssh server
-  section and the Alerts inactivity timer, and must not scroll, the sshd fields shown included.
+  section, the theme switch and the Alerts inactivity timer, and must not scroll, the sshd fields shown included.
 - Every Settings label carries a one-line `.help` on its label `Text`, never on the control: a Toggle or
   Picker takes the trailing-label form, a slider or stepper row its own `Text`, an `InterfaceElement` its
   `help`. A button whose caption is the action gets none. A new control adds its label's help.
 - Every change that adds or moves a Settings control checks that its tab does not scroll: scroll the
   tab's last control and require it not to move, and look at the tab.
+  Check the tallest layout the tab can show, including conditional controls and hints.
   To capture it, have a throwaway XCUITest write `window.screenshot().pngRepresentation` to
   `NSTemporaryDirectory()` and read it from
   `~/Library/Containers/com.umputun.agtermUITests.xctrunner/Data/tmp`; xcresult attachment export
@@ -340,9 +341,14 @@ paths:
   The control catalog carries it as `sidebar.flagged-layout` ([[control-api]]).
 - `sidebarDensity` is a raw `SidebarDensity` (`default`|`compact`), nil for the default, resolved by
   `effectiveSidebarDensity` and mirrored to `GhosttyApp.sidebarDensity`; app-wide. `SidebarDensity` owns every
-  metric it changes, and [[sidebar]] owns how a mounted outline applies them. Its picker sits under Sidebar font
-  size in Appearance, which must not scroll.
+  metric it changes, and [[sidebar]] owns how a mounted outline applies them. Its picker shares a row with Sidebar font
+  size in Appearance, which must not scroll with Follow system appearance on; Theme and that toggle share a row
+  for the same reason.
   The control catalog carries it as `sidebar.density`.
+- `sidebarWorkspaceWeight` is a raw `SidebarWorkspaceWeight` (`light`…`bold`), nil for `medium`, resolved by
+  `effectiveSidebarWorkspaceWeight` and mirrored to `GhosttyApp.sidebarWorkspaceWeight`; app-wide. It sets only the
+  workspace name's font weight, and `RowContent.workspaceWeight` reloads those rows on a change. Its picker sits under
+  that row in Appearance. The control catalog carries it as `sidebar.workspace-weight`.
 - `terminalInputSource` is a macOS input source id, nil = off. `InputSourceLock` in `agtermCore` decides and
   `TerminalInputSource` is the only caller of Text Input Source selection: it selects the id while agterm
   is active and any of its windows is key, whatever holds first responder there (terminals, pages, palettes,
@@ -381,6 +387,9 @@ paths:
   and its invites keep that one identity.
   `phone pair` never reads it and takes `--sshd`/`--sshd-config` instead, so a GUI edit cannot change what a script
   pairs through. Deliberate control exemption, like `macIdleMinutes`.
+- `phonesUseTheme` is the Phones tab's "Use this Mac's theme on phones", nil = off, so a phone follows its own light or
+  dark mode. Its setter posts `.agtermAppearanceChanged`, which publishes the look or `.empty` ([[control-api]]).
+  Deliberate control exemption, like `macIdleMinutes`.
 - `htmlOverlayZoom` is the one page zoom every HTML overlay shows at, nil = 1, stepped only by the font
   commands through `SettingsModel.stepHtmlOverlayZoom`, which saves and mirrors to `HtmlOverlayRegistry`
   without `persistAndApply`: nothing else renders it, so a keypress must not broadcast an appearance change.

@@ -369,7 +369,8 @@ omitted by an agterm-server host), `linkOpenMode` (`browser`, `overlay`, `overla
 `sidebarFlaggedLayout` (`flat`, `plain` or `tree` — how the flagged view is arranged, the read side
 of `sidebar flagged-layout`; app-wide, so every window reports the same value, under the ordinary tree
 too), `sidebarDensity` (`default` or `compact` — the sidebar row spacing, the read side of `sidebar density`;
-app-wide), `flaggedOrder` (the window's flagged session ids in the flat list's saved order, the read side of
+app-wide), `sidebarWorkspaceWeight` (`light`, `regular`, `medium`, `semibold` or `bold` — the font weight of workspace
+names, the read side of `sidebar workspace-weight`; app-wide), `flaggedOrder` (the window's flagged session ids in the flat list's saved order, the read side of
 `session flag move`; omitted when nothing is flagged), `sidebarWidth` (the sidebar divider position in points, the read side of
 `sidebar width`, reported here and nowhere else), `workspaceFilter` (whether the window's workspace focus filter is currently APPLIED —
 the flag half of the focus set, whose member half is each workspace node's `focused`; the read side of
@@ -1379,7 +1380,7 @@ error keeps those names for compatibility.
   file directly in `/` or the home folder opens with links as text and `navigation` omitted, as does a page
   shown on an older agterm on another Mac. No bridge; Open in
   Browser and Show in Finder are refused. Refuses a COMMAND, `--html`, `--url`, `--image`, the other page
-  flags, `--cwd`, `--wait`, `--block` and `--companion`; a relative FILE resolves
+  flags, `--cwd`, `--wait` and `--block`; with `--companion` or `--page` it opens as a page companion or page session (below). A relative FILE resolves
   against the caller's directory. Refused: a path that is not a regular readable file (`unreadable markdown
   file`) and a file over 4 MB (`markdown file too large`). The wire field is `markdownFile`, apart from the
   HUD's `markdown` flag. Opens on a presenting Mac like an image page, following links there too unless that
@@ -1457,13 +1458,14 @@ error keeps those names for compatibility.
   page, and `remote page: expand it on the Mac that shows it` from a presenting agterm without `page.expand`. Wire
   `mode`. Read back `htmlOverlays[].text.expand`, true while expanded and omitted otherwise. The page's Expand button
   and `e` toggle the same state.
-- `session overlay open --html FILE|--url URL --companion [page flags] [--follow] [--target] [--window W]`
+- `session overlay open --html FILE|--url URL|--markdown FILE --companion [page flags] [--follow] [--target] [--window W]`
   - open the page as a page companion of the target instead of in its overlay slot: a companion session
   (see `session new --parent`) that shows the page and never starts a shell. Its row sits under the parent,
   labelled with the page's file name or origin (a rename wins), with a page icon. The page flags of the two
   entries above apply (`--navigation`, `--chromeless`, `--js`, `--persistent`, `--browse`,
-  `--background-color`, `--cwd` and `--accept-files` for `--html`); `--follow` selects the new row. `--companion` requires
-  `--html` or `--url` and refuses `--pane`, `--size-percent`, `--width` and `--height`; an `--html` companion
+  `--background-color`, `--cwd` and `--accept-files` for `--html`); `--follow` selects the new row; a `--markdown` row takes
+  only `--navigation` and `--background-color`. `--companion` requires
+  `--html`, `--url` or `--markdown` and refuses `--pane`, `--size-percent`, `--width` and `--height`; an `--html` companion
   takes `--block`, which waits on the page's outcome as for any page. Wire
   command `session.companion.page`, target the parent (a companion target means its parent); the parent's
   own overlay slot is never touched. Returns `result.id` (the new companion; the human output prints it),
@@ -1489,7 +1491,7 @@ error keeps those names for compatibility.
   the page explicitly. Close, rename, flag, tint, status, notify, and the page's own reload, navigate,
   result and submit keep working. The dashboard leaves page sessions out. Read back from the tree node's
   `content`.
-- `session overlay open --html FILE|--url URL --page [page flags] [--follow] [--target] [--window W]` - open the
+- `session overlay open --html FILE|--url URL|--markdown FILE --page [page flags] [--follow] [--target] [--window W]` - open the
   page as a top-level page session: a sidebar row of its own that shows the page and never starts a shell,
   placed right after the target's group (the target and its companions) in the target's workspace;
   `session move` puts it anywhere else. It holds companions like any session (`session new --parent`, New
@@ -1829,7 +1831,7 @@ the Mac showing it; `catalog` is served by agterm-server and by that other Mac.
   unanswered, at its `--timeout`. Log pages and `session overlay follow`, `search`, `wrap`, `changes` and `files`
   are served; a text action on a page held for no Mac answers `the viewer showing this overlay is gone`. `version` adds
   `headless: true` and `versions`.
-- Page rows on agterm-server: `session overlay open --page|--companion --html FILE|--url URL` makes a page session
+- Page rows on agterm-server: `session overlay open --page|--companion --html FILE|--url URL|--markdown FILE` makes a page session
   or page companion there, FILE a path on the host; a loopback `--url` is refused (`a page on agterm-server's
   loopback cannot be a page session: no Mac would reach it`), and terminal commands and a terminal `ask open` on the
   row answer `<cmd>: not available on a page session`; a GUI ask or a pick on it shows on the Mac presenting the row.
@@ -2154,6 +2156,12 @@ error. APP-WIDE, the same setting as Settings ▸ Appearance ▸ Sidebar density
 needed, and every window's sidebar follows at once. Returns the resulting density in `result.text`; read back
 as the tree's top-level `sidebarDensity`.
 
+`agtermctl sidebar workspace-weight <light|regular|medium|semibold|bold>` — set the font weight of workspace names in
+the sidebar. `regular` matches session names, `medium` is the default, `semibold` and `bold` make workspace names
+stand out. The weight is required; an unknown one is an error. APP-WIDE, the same setting as Settings ▸ Appearance ▸
+Workspace name weight: no `--window`, no open window needed. Returns the weight in `result.text`; read back as the
+tree's top-level `sidebarWorkspaceWeight`.
+
 `agtermctl sidebar expand [--window W]` — expand every workspace row in a window's sidebar tree.
 Defaults to the frontmost window; `--window` (id / prefix / `active`) targets any OPEN window, so a
 script can expand a background window's tree. Idempotent (a clean no-op when all are already expanded);
@@ -2437,7 +2445,7 @@ so `{AGT_SESSION_NAME}` and `{AGT_SESSION_PWD}` are as untrusted as `{AGT_SELECT
 
 - `{AGT_SESSION_NAME}` / `$AGT_SESSION_NAME` — the session's display name (the focused pane's terminal title, remote-settable via OSC).
 - `{AGT_SESSION_PWD}` / `$AGT_SESSION_PWD` — the working directory of the pane the command fired from,
-  the scratch terminal included. For a session opened by `zmx attach` the path can be remote: the session starts with local HOME and follows subsequent cwd
+  the scratch terminal included. For a session opened by `zmx attach` the path can be remote: the session starts with the origin's directory and follows subsequent cwd
   reports. See Remote sessions. On any session the command itself starts in that path only when it
   exists here as a directory, else in local HOME, so a deleted directory does not stop it; the variable
   keeps the reported path either way.
@@ -3071,7 +3079,7 @@ own `~/.ssh/authorized_keys` and the state directory's `phone-push.json`, never 
 agterm-server host. A Mac's Settings ▸ Phones does the same.
 
 - `phone pair [--address HOST] [--port PORT] [--sshd PATH] [--sshd-config FILE] [--show-code]` prints a QR pairing code, waits until the iPhone app scans
-  it, asks on the terminal to confirm the phone, which shows the same six digits, and prints `added NAME` on `y`; any
+  it, asks on the terminal to confirm the phone, which shows the same six digits, and prints `added NAME` on `y` or `yes`, NAME being the name shown on the phone's Add Host screen; any
   other answer, two minutes without one, or Ctrl-C leaves the phone out. It needs a terminal on stdin. The address
   defaults to the Tailscale name, else the host name, and the port to the one sshd reports, else 22; `--show-code`
   adds the code as text for a phone without a camera. The code carries a throwaway ssh key, installed until it expires
@@ -3095,7 +3103,8 @@ agterm-server host. A Mac's Settings ▸ Phones does the same.
 - `phone push --key KEY [--clear]` is run by the iPhone app over its own ssh connection: it files the relay registration
   on stdin for the paired phone whose key line is `KEY`, or drops it with `--clear`, and prints `{"push":true|false}`.
   An unknown key or a malformed registration is refused. With a registration filed, a session that turns `blocked` or
-  holds a question for the phone, while no Mac views its pane and no phone has it open, sends one alert per wait,
+  holds a question for the phone, while no Mac views its pane and no phone has it open, sends at most one alert per wait,
+  none within 10 minutes of the last unless the wait holds a new question,
   `HOST: SESSION needs you`, through the relay at `push.agterm.com`, held until neither the host nor an attached Mac
   is in use; removing the phone stops its alerts.
 - `phone remove PHONE` deletes agterm's entry, by id or by name when no other phone has it. An open connection keeps

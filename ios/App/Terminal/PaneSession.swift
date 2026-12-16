@@ -84,6 +84,14 @@ final class PaneSession {
     private(set) var reachedLive = false
     /// ask is the host's ask shown over the pane; typing waits until it is taken down.
     private(set) var ask: PaneAsk?
+    /// sessionHud is the session's one HUD slot as the host last published it; `hud` is the part the shown pane gets until it is gone.
+    private var sessionHud: PresentationHud?
+    var hud: PresentationHud? {
+        guard phase != .gone, let sessionHud, sessionHud.pane == nil || sessionHud.pane == .identity(pane.identity) else {
+            return nil
+        }
+        return sessionHud
+    }
     /// pageInput is whether a page over the pane takes touches and keys: the phone leads the pane and no ask covers it.
     private(set) var pageInput = false
     @ObservationIgnored private(set) lazy var pages = PanePages(session: sessionID, environment: pageEnvironment())
@@ -129,6 +137,7 @@ final class PaneSession {
     @ObservationIgnored private var sent: Set<PresentationClearReason> = []
     /// askCount fences an ask's expiry against the ask that replaced it.
     @ObservationIgnored private var askCount = 0
+    @ObservationIgnored private var hudExpiry: Task<Void, Never>?
     /// acknowledged is the pane the host confirmed the phone shows; typing waits for it, or a key such as Esc could
     /// reach an agent whose question the host still holds for the list.
     @ObservationIgnored private var acknowledged: UUID?
@@ -147,6 +156,18 @@ final class PaneSession {
         let running = session.panes.filter { $0.held != true }
         pane = running.first { $0.identity == asking } ?? running.first ?? session.panes[0]
         axis = session.fields.axis
+        screen.restyled = { [weak self] in self?.retheme() }
+    }
+
+    /// retheme gives the pane's pages, hidden ones included, the terminal's new look; a file page reloads for it, so
+    /// only a live pane does it, and a page built later takes the look at creation.
+    private func retheme() {
+        guard phase == .live else { return }
+        for page in pages.pages {
+            let theme = screen.pageTheme(background: page.backgroundColor)
+            page.view?.webView.overrideUserInterfaceStyle = theme.dark ? .dark : .light
+            page.view?.applyTheme(theme)
+        }
     }
 
     /// asking is the pane the session's status came from, for the split switch's mark.
@@ -345,6 +366,7 @@ final class PaneSession {
         withdrawing = true
         client?.refreshLeads()
         dropAsk(refuse: true)
+        showHud(nil)
         endAttach()
         client?.stop()
         client = nil
@@ -361,8 +383,9 @@ final class PaneSession {
         RemotePresentationEffects(
             status: { [weak self] in self?.update($0) },
             snapshotStatus: { [weak self] in self?.update($0) },
-            hud: { _ in }, notify: { _ in },
+            hud: { [weak self] in self?.showHud($0) }, notify: { _ in },
             connection: { [weak self] in self?.presentation($0) },
+            appearance: { [screen] in screen.appearance = $0 },
             askRequest: { [weak self] in self?.offered($0) ?? false },
             askDismiss: { [weak self] in self?.dismissed($0) },
             pageRequest: { [weak self] page in
@@ -387,9 +410,12 @@ final class PaneSession {
             interactive: { [weak self] in self?.pageInput ?? false },
             covered: { [weak self] in self?.syncInput() },
             build: { [screen] overlay, sink, background, replica in
-                HtmlOverlayPage(overlay: overlay, sink: sink, backgroundColor: background, theme: screen.pageTheme(background: background),
-                                browser: PhoneBrowser(), sharing: PhoneSharing(),
-                                storage: PhoneBrowserStore.storage(persistent: overlay.persistent), replica: replica)
+                let theme = screen.pageTheme(background: background)
+                let view = HtmlOverlayPage(overlay: overlay, sink: sink, backgroundColor: background, theme: theme,
+                                           browser: PhoneBrowser(), sharing: PhoneSharing(),
+                                           storage: PhoneBrowserStore.storage(persistent: overlay.persistent), replica: replica)
+                view.webView.overrideUserInterfaceStyle = theme.dark ? .dark : .light
+                return view
             })
     }
 
@@ -432,6 +458,24 @@ final class PaneSession {
             }
         }
         return true
+    }
+
+    /// showHud keeps the origin's HUD for what is left of its time there, never its configured time again.
+    private func showHud(_ next: PresentationHud?) {
+        hudExpiry?.cancel()
+        hudExpiry = nil
+        guard agreed, let next, next.remaining != 0 else {
+            sessionHud = nil
+            return
+        }
+        sessionHud = next
+        guard let remaining = next.remaining else { return }
+        let sleep = env.sleep
+        hudExpiry = Task { [weak self] in
+            await sleep(remaining)
+            guard !Task.isCancelled else { return }
+            self?.sessionHud = nil
+        }
     }
 
     private func dismissed(_ ref: PresentationAskRef) {
@@ -499,12 +543,14 @@ final class PaneSession {
         case .unsupported:
             agreed = false
             dropAsk(refuse: false)
+            showHud(nil)
             pages.takeDown()
             endAttach()
             phase = .needsUpdate
         default:
             agreed = false
             dropAsk(refuse: false)
+            showHud(nil)
             pages.takeDown()
             syncInput()
         }
@@ -571,6 +617,7 @@ final class PaneSession {
         guard leaving == nil else { return }
         phase = .live
         reachedLive = true
+        retheme()
         syncPageInput()
         awaitingOutput = true
         Task { [weak self, env] in
@@ -736,6 +783,7 @@ final class PaneSession {
     }
 
     private func sessionEnded() {
+        showHud(nil)
         dropAsk(refuse: false)
         endAttach()
         pages.takeDown()

@@ -130,7 +130,8 @@ sidebar is currently shown — the read side of the write-only `sidebar` command
 `session go --to back|forward` has a target in the user's Back/Forward history), `linkOpenMode` (`browser`, `overlay`, `overlay95`, `overlay75` or `overlay50`, app-wide —
 the read side of `browser links`), `sidebarFlaggedLayout` (`flat`, `plain` or `tree`, app-wide —
 the read side of `sidebar flagged-layout`), `sidebarDensity` (`default` or `compact`, app-wide — the read side of
-`sidebar density`), `flaggedOrder` (the window's flagged session ids in the flat list's
+`sidebar density`), `sidebarWorkspaceWeight` (`light`, `regular`, `medium`, `semibold` or `bold`, app-wide — the
+read side of `sidebar workspace-weight`), `flaggedOrder` (the window's flagged session ids in the flat list's
 saved order — the read side of `session flag move`, omitted when nothing is flagged), `sidebarWidth` (the sidebar divider position in
 points — the read side of `sidebar width`, on `tree` only), `workspaceFilter`, `quickVisible` (whether the
 quick terminal is shown — the read side of the write-only `quick` command; app-level, so every window
@@ -417,7 +418,7 @@ omitted when expanded).
   `session move --top-level [WORKSPACE | --after SID | --before SID]` makes a companion a top-level session again,
   after its group when no destination is given (a workspace in Move to, or a drag onto a workspace row or between
   top-level rows).
-  `session overlay open --html FILE --companion` (or `--url URL --companion`) adds a page companion: a row
+  `session overlay open --companion --html FILE|--url URL|--markdown FILE` adds a page companion: a row
   under the target session that shows the page and runs no shell. `--page` instead of `--companion` opens a
   top-level page session after the target's group, which holds companions of its own. Every local page row is
   saved and comes back after a relaunch. Read back as the node's `content: "page"`; details in reference.md.
@@ -739,6 +740,8 @@ back from the tree's top-level `sidebarMode`) · `sidebar flagged-layout [flat|p
 view as one flat list, `plain` for the same list without workspace names, or nested under workspace rows; app-wide, no `--window`, echoes the resulting layout; read
 back from `sidebarFlaggedLayout`) · `sidebar density [default|compact|toggle]` (sidebar row spacing, `compact` for
 shorter rows and a smaller indent; app-wide, no `--window`, echoes the result; read back from `sidebarDensity`) ·
+`sidebar workspace-weight <light|regular|medium|semibold|bold>` (font weight of workspace names, `medium` by default,
+`regular` like session names; app-wide, echoes the result; read back from `sidebarWorkspaceWeight`) ·
 `sidebar expand [--window W]` (expand every workspace) ·
 `sidebar collapse [--window W]` (collapse all workspaces except the active one, which stays expanded) ·
 `sidebar width <points> [--window W]` (move the divider, clamped to 160...560pt; prints the stored width
@@ -1187,9 +1190,9 @@ from a file on the host or a URL, which a Mac's remote window shows as a page ro
 `agtermctl server install HOST`, run on the Mac, installs or upgrades the server release matching that app's own
 bundle (reference.md "server").
 The agterm iPhone app is one more viewer of the same streams: paired with `phone pair`, it lists a host's sessions,
-page sessions included, and leads one pane at a time; Claude's own questions wait on its list while no Mac is in use and, on agterm-server, nothing is attached to the pane (`ask open --agent-question`).
-A session that turns `blocked` or holds a question for the phone, while nobody views its pane, alerts the phone once per
-wait, held back while the host or an attached Mac is in use (`HOST: SESSION needs you`) through agterm's push relay; `phone list --json` shows `push` per phone.
+page sessions included, and leads one pane at a time, drawing a HUD posted over the session or that pane; Claude's own questions wait on its list while no Mac is in use and, on agterm-server, nothing is attached to the pane (`ask open --agent-question`).
+A session that turns `blocked` or holds a question for the phone, while nobody views its pane, alerts the phone at most once per
+wait, and not again within 10 minutes unless it holds a new question, held back while the host or an attached Mac is in use (`HOST: SESSION needs you`) through agterm's push relay; `phone list --json` shows `push` per phone.
 The same `window remote open` also opens one window of another Mac in Live sessions mode (`--origin-window W`
 picks it when that Mac has several); reference.md "remote server" says what differs from agterm-server.
 
