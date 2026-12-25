@@ -2356,7 +2356,9 @@ It reads `lastAppliedIsDark`. Refuse it outside XCUITest; provide no CLI or skil
 - The viewer attaches what its origin adds after the attach (`applyRemoteLayout`, `RemoteAttachLines`): a pane in
   the layout with no mapping, into an empty split slot, including one a removal frees later
   (`attachOriginAdditions`), and the scratch the layout names while `scratchShown` says so. A mapping is never
-  removed, so a replica closed here is never attached again. An attached row's scratch is its origin's
+  removed, so a replica closed here is never attached again. A split asked for here (`AppStore.expectSplit`, set before
+  the forward since the layout can beat the reply) claims the lead and takes the focus; one added on the origin does
+  neither. An attached row's scratch is its origin's
   (`Session.scratchFollowsOrigin`): `session.scratch` is refused while the row has no layout (`not connected`) or
   its origin predates `scratchShown` (`too old`). A stopped origin scratch parks and attaches again through the
   reconnect tick (`AppStore.originScratchStopped`), and its lead follows Pane lead below.

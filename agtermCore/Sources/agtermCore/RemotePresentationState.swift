@@ -131,6 +131,8 @@ public struct RemotePresentationState: Equatable, Sendable {
     /// originEnded is set once the origin said it removed the session for good. Unlike `Session.ended`, which a
     /// catalog or headless row keeps, the row itself is on its way out.
     public internal(set) var originEnded = false
+    /// splitRequested is set while a split this Mac asked for is not in the layout yet.
+    var splitRequested = false
     /// followsCompanions is the `tree` read-back of the app holding the origin's companion list for this row.
     public internal(set) var followsCompanions = false
     var heldPanes: Set<UUID> = []

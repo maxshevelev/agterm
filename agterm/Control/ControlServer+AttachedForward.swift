@@ -256,8 +256,13 @@ extension ControlServer {
         case .terminate(let terminate):
             return await runTerminate(terminate)
         case .forward(let forward, let origin, let row, let then, let attaches):
+            // the layout with the new pane can arrive before the reply
+            if case .split(_, let mode, _) = forward, mode != "off" { library.store(forSession: row)?.expectSplit(forSession: row) }
             let outcome = await runOnOrigin(forward, origin: origin, attaches: attaches)
-            guard case .done(let reply) = outcome else { return Self.failure(outcome) }
+            guard case .done(let reply) = outcome else {
+                if case .split = forward { library.store(forSession: row)?.dropExpectedSplit(forSession: row) }
+                return Self.failure(outcome)
+            }
             let response = await follow(then, reply: reply, origin: origin, row: row, recordsHistory: recordsHistory)
             if reply.ok, let pane = response.result?.restart.flatMap({ UUID(uuidString: $0.paneID) }) {
                 leadRestartedPane(pane, session: row)
@@ -392,9 +397,14 @@ extension ControlServer {
 }
 
 extension ControlServer: RemoteAttachLines {
-    /// paneAttach never claims the lead: the pane was added on the origin, whose surface keeps it until a key here.
     func paneAttach(_ origin: RemoteBinding.Origin, daemon: String, local: UUID) -> String {
-        let lead = ZmxLeadAttachment(claim: false)
+        paneAttach(origin, daemon: daemon, local: local, claim: false)
+    }
+
+    /// paneAttach claims the lead only for a split this Mac asked for: one added on the origin stays its surface's
+    /// until a key here.
+    func paneAttach(_ origin: RemoteBinding.Origin, daemon: String, local: UUID, claim: Bool) -> String {
+        let lead = ZmxLeadAttachment(claim: claim)
         guard let line = try? RemoteSession.attachPaneCommand(host: origin.host, endpoint: origin.endpoint, daemon: daemon,
                                                               session: origin.sessionName, pane: .right, lead: lead) else {
             return Self.unaddressable(origin.host, what: "pane")

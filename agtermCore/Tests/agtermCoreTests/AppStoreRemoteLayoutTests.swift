@@ -79,6 +79,23 @@ struct AppStoreRemoteLayoutTests {
         #expect(session.splitSurface === reattached)
     }
 
+    @Test func onlyASplitAskedForHereTakesTheLeadAndFocus() throws {
+        let alone = PresentationLayout(panes: [originA], primary: originA, shown: false)
+        let split = PresentationLayout(panes: [originA, originB], primary: originA, axis: "vertical", shown: true)
+        for requested in [true, false] {
+            let (store, session) = try attachedAlone()
+            store.applyRemoteLayout(alone, forSession: session.id, attach: lines)
+            if requested { store.expectSplit(forSession: session.id) }
+
+            store.applyRemoteLayout(split, forSession: session.id, attach: lines)
+
+            #expect(lines.paneClaims.last == requested)
+            #expect(session.splitFocused == requested)
+            store.expectSplit(forSession: session.id)
+            #expect(session.remotePresentation?.splitRequested == false)
+        }
+    }
+
     @Test func aClosedReplicaIsNeverRecreated() throws {
         let (store, session) = try attached()
         store.closeSplit(session.id)
