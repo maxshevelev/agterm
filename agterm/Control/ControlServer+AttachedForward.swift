@@ -142,7 +142,9 @@ extension ControlServer {
         case .sessionDuplicate:
             return .success((.duplicate(after: session, cwd: row.focusedCwd), .attachAfter))
         case .sessionSplit:
-            return .success((.split(session: session, mode: args?.mode ?? "toggle", axis: args?.axis), .none))
+            // the origin would toggle its own split, hiding one that is only missing here
+            let mode = args?.mode ?? "toggle"
+            return .success((.split(session: session, mode: mode == "toggle" && !row.hasSplit ? "on" : mode, axis: args?.axis), .none))
         case .sessionSplitClose:
             return .success((.closeSplit(session: session), .none))
         case .sessionScratch:
@@ -256,7 +258,11 @@ extension ControlServer {
         case .terminate(let terminate):
             return await runTerminate(terminate)
         case .forward(let forward, let origin, let row, let then, let attaches):
+            // the layout with the new pane can arrive before the reply
+            let opensSplit = if case .split(_, let mode, _) = forward { mode != "off" } else { false }
+            if opensSplit { library.store(forSession: row)?.expectSplit(forSession: row) }
             let outcome = await runOnOrigin(forward, origin: origin, attaches: attaches)
+            if opensSplit { settleRequestedSplit(of: row, outcome) }
             guard case .done(let reply) = outcome else { return Self.failure(outcome) }
             let response = await follow(then, reply: reply, origin: origin, row: row, recordsHistory: recordsHistory)
             if reply.ok, let pane = response.result?.restart.flatMap({ UUID(uuidString: $0.paneID) }) {
@@ -264,6 +270,32 @@ extension ControlServer {
             }
             return response
         }
+    }
+
+    /// settleRequestedSplit attaches a split the origin already showed, for which it publishes no layout, and lets a
+    /// request nothing answered lapse, so a split opened on the origin later is not taken for it.
+    private func settleRequestedSplit(of row: UUID, _ outcome: AttachedOutcome) {
+        guard let store = library.store(forSession: row) else { return }
+        if case .refused = outcome { return store.dropExpectedSplit(forSession: row) }
+        // a dropped stream keeps its last layout, which can list a pane that is gone
+        if case .done = outcome, let state = store.session(withID: row)?.remotePresentation, state.splitRequested,
+           state.connection == .connected, let layout = state.layout {
+            applyOriginLayout(layout, to: row, in: store)
+        }
+        guard store.session(withID: row)?.remotePresentation?.splitRequested == true else { return }
+        Task { [weak store] in
+            try? await Task.sleep(for: .seconds(30))
+            store?.dropExpectedSplit(forSession: row)
+        }
+    }
+
+    /// applyOriginLayout applies `layout` to `row` and focuses the split this Mac asked for if that attached it.
+    func applyOriginLayout(_ layout: PresentationLayout, to row: UUID, in store: AppStore) {
+        let requested = store.session(withID: row)?.remotePresentation?.splitRequested == true
+        agtermApp.applyRemoteLayout(layout, store: store, sessionID: row, library: library, attach: self)
+        guard requested, let session = store.session(withID: row), session.isSplit,
+              session.remotePresentation?.splitRequested == false else { return }
+        actions.focusSplitPane(session, wantSplit: session.splitFocused)
     }
 
     private func runOnOrigin(_ forward: AttachedForward, origin: AttachedOrigin, attaches: Bool) async -> AttachedOutcome {
@@ -392,11 +424,16 @@ extension ControlServer {
 }
 
 extension ControlServer: RemoteAttachLines {
-    /// paneAttach never claims the lead: the pane was added on the origin, whose surface keeps it until a key here.
     func paneAttach(_ origin: RemoteBinding.Origin, daemon: String, local: UUID) -> String {
-        let lead = ZmxLeadAttachment(claim: false)
+        paneAttach(origin, daemon: daemon, local: local, claim: false)
+    }
+
+    /// paneAttach claims the lead only for a split this Mac asked for: one added on the origin stays its surface's
+    /// until a key here.
+    func paneAttach(_ origin: RemoteBinding.Origin, daemon: String, local: UUID, claim: Bool) -> String {
+        let lead = ZmxLeadAttachment(claim: claim)
         guard let line = try? RemoteSession.attachPaneCommand(host: origin.host, endpoint: origin.endpoint, daemon: daemon,
-                                                              session: origin.sessionName, pane: .right, lead: lead) else {
+                                                              session: origin.sessionName, pane: .right, lead: lead, awaitsDaemon: true) else {
             return Self.unaddressable(origin.host, what: "pane")
         }
         ZmxLeadBook.shared.begin(lead, pane: local)
@@ -411,7 +448,7 @@ extension ControlServer: RemoteAttachLines {
     func scratchAttach(_ origin: RemoteBinding.Origin, daemon: String, local: UUID, reclaim: String?) -> String {
         let lead = ZmxLeadAttachment(claim: false, reclaim: reclaim)
         guard let line = try? RemoteSession.attachPaneCommand(host: origin.host, endpoint: origin.endpoint, daemon: daemon,
-                                                              session: "scratch", pane: .left, lead: lead) else {
+                                                              session: "scratch", pane: .left, lead: lead, awaitsDaemon: true) else {
             return Self.unaddressable(origin.host, what: "scratch")
         }
         ZmxLeadBook.shared.begin(lead, pane: local)

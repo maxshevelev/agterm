@@ -41,6 +41,25 @@ struct RemoteSessionTests {
                          "printf '%s\\n' 'agterm: remote session is gone'; exit 1"])
     }
 
+    // attaching first created the daemon with the guard, which ended the origin's new pane too
+    @Test func attachWaitsForADaemonTheOriginIsStillStarting() throws {
+        let fake = try FakeRemote()
+        defer { fake.cleanUp() }
+        let zmx = try fake.installZmx()
+        let socket = fake.root.appendingPathComponent(daemon)
+        let sleep = fake.root.appendingPathComponent("sleep")
+        try "#!/bin/sh\n: > '\(socket.path)'\n".write(to: sleep, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: sleep.path)
+
+        let run = try fake.runRemote(RemoteSession.attachCommand(
+            host: "buildbox", endpoint: ControlZmxEndpoint(executable: zmx, socketDirectory: fake.root.path),
+            daemon: daemon, awaitsDaemon: true))
+
+        #expect(run.status == 0)
+        #expect(FileManager.default.fileExists(atPath: socket.path), "it attached before the daemon was up")
+        #expect(try fake.calls().first?.prefix(2) == ["attach", daemon])
+    }
+
     // an inherited ZMX_SESSION made attach switch session instead of attaching, past the create-only guard
     @Test func attachClearsTheAccountsOwnZmxSessionVariables() throws {
         let fake = try FakeRemote()

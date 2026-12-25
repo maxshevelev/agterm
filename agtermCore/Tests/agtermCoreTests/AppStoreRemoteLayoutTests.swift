@@ -79,6 +79,40 @@ struct AppStoreRemoteLayoutTests {
         #expect(session.splitSurface === reattached)
     }
 
+    @Test func onlyASplitAskedForHereTakesTheLeadAndFocus() throws {
+        let alone = PresentationLayout(panes: [originA], primary: originA, shown: false)
+        let split = PresentationLayout(panes: [originA, originB], primary: originA, axis: "vertical", shown: true)
+        for requested in [true, false] {
+            let (store, session) = try attachedAlone()
+            store.applyRemoteLayout(alone, forSession: session.id, attach: lines)
+            if requested { store.expectSplit(forSession: session.id) }
+
+            store.applyRemoteLayout(split, forSession: session.id, attach: lines)
+
+            #expect(lines.paneClaims.last == requested)
+            #expect(session.splitFocused == requested)
+            store.expectSplit(forSession: session.id)
+            #expect(session.remotePresentation?.splitRequested == false)
+        }
+    }
+
+    // a split whose attach failed left Command-D asking an origin that already showed it, with nothing opening here
+    @Test func askingForASplitWhoseReplicaClosedAttachesItAgain() throws {
+        let (store, session) = try attached()
+        store.applyRemoteLayout(PresentationLayout(panes: [originA, originB], primary: originA, axis: "vertical", shown: true),
+                                forSession: session.id, attach: lines)
+        store.closeSplit(session.id)
+        store.attachOriginAdditions(forSession: session.id, attach: lines)
+        #expect(!session.hasSplit)
+
+        store.expectSplit(forSession: session.id)
+        store.attachOriginAdditions(forSession: session.id, attach: lines)
+
+        #expect(session.isSplit)
+        #expect(lines.panes.map(\.daemon) == [ZmxSupport.daemonName(for: originB)])
+        #expect(session.remotePresentation?.binding.localPane(forRemote: originB) == session.splitPaneIdentity)
+    }
+
     @Test func aClosedReplicaIsNeverRecreated() throws {
         let (store, session) = try attached()
         store.closeSplit(session.id)
