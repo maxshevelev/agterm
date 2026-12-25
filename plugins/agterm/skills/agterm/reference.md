@@ -320,7 +320,7 @@ the read side of `font --pane`; each omitted when that pane isn't realized. `fon
 default/left target (the main pane, or the promoted split survivor once the primary exits — the same pane
 `font --pane left` writes), never the split pane while both exist; only the main pane's size survives a relaunch, so the split/scratch sizes and a
 promoted survivor are live-only — read them back here rather than from the snapshot), and `surfaces` (array
-of `{id, kind, active, visible, backedByZmx?, lead?, device?, reconnect?, attachEnded?, paneID?, originPaneID?, pendingMessages?, remote?}` where `kind` is
+of `{id, kind, active, visible, backedByZmx?, lead?, device?, reconnect?, attachEnded?, attachWaiting?, paneID?, originPaneID?, pendingMessages?, remote?}` where `kind` is
 `left`|`right`|`scratch`|`overlay`|`overlay-left`|`overlay-right`).
 Primary/split surfaces report `backedByZmx`, a Live scratch reports `true`, and other scratches and overlays omit it.
 `device` is `iphone` or `android` while a phone leads the pane, omitted for a Mac and while this Mac leads it. `paneID` is the surface's
@@ -336,6 +336,7 @@ takes its next ask, its next page and, on the main pane, the next session-wide p
 or `unowned`: whether this Mac's window size is the one the pane's program sees. A pane that does not
 lead is covered. Absent until the pane's terminal reports one (see Remote sessions).
 `attachEnded` is `true` while a remote pane shows the "SESSION on HOST ended" panel, omitted otherwise.
+`attachWaiting` is `true` while a remote pane waits for its host to start it, omitted otherwise.
 `reconnect` is present on a remote pane whose ssh lost its connection while agterm waits to attach it
 again: `failures` is the retry streak, the probes of its host that failed in a row plus one for a link
 that dropped again soon after attaching, started over by a key on the pane, a click on its panel, a wake or a network change,
@@ -3023,7 +3024,8 @@ Nothing has to be set up beyond the `agtermctl` PATH precondition above. What to
 
 - Two existing remote panes follow the origin's split axis, hide/show and swaps. Local panes, divider
   ratio and focus stay local. A split the origin opens later attaches into an empty split slot, and a
-  replica closed here stays closed. Older origins leave layout alone.
+  replica closed here stays closed until `session split` or Command-D here asks for it: a bare toggle then shows
+  the origin's split instead of hiding it. Older origins leave layout alone.
 - Confirmed origin removal closes its replica without a keypress, even if ssh already exited and the
   pane shows the ended panel. The last replica waits for its ssh exit and may then close the row. A pending
   local split prevents automatic primary removal; an ordinary disconnect still shows its panel, ended or
@@ -3148,6 +3150,9 @@ Each pane's `lead` in `tree` reads `leader`, `follower` or `unowned`. It is abse
 daemon to lead, which is every local pane outside Live sessions mode (`agtermctl restore mode`), and when
 an agterm on either side predates the lead. `agtermctl session lead [--pane left|right]` takes the lead
 for this Mac, as a key press or click on the cover does.
+A split opened from here, in an attached session (`session split` or Command-D) or a window of another Mac, is led by
+this Mac and takes the focus; one opened on the origin is led there. In a window of an agterm-server host it only takes
+the focus.
 
 A pane or scratch that reconnects after its ssh dropped takes the lead back when this Mac led it at the drop and
 nobody has used it since: this Mac's lost connection still holds the lead, or another Mac took it only

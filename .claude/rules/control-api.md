@@ -2442,8 +2442,18 @@ It reads `lastAppliedIsDark`. Refuse it outside XCUITest; provide no CLI or skil
   `PresentationHub.restartRespawnKind`, and its receipt names this Mac's pane.
 - The viewer attaches what its origin adds after the attach (`applyRemoteLayout`, `RemoteAttachLines`): a pane in
   the layout with no mapping, into an empty split slot, including one a removal frees later
-  (`attachOriginAdditions`), and the scratch the layout names while `scratchShown` says so. A mapping is never
-  removed, so a replica closed here is never attached again. An attached row's scratch is its origin's
+  (`attachOriginAdditions`), and the scratch the layout names while `scratchShown` says so. A replica
+  closed here keeps its mapping, so no layout or reconnect attaches it again. Only a split request from here that the
+  origin carried out does (`AppStore.grantExpectedSplit`): it applies the saved layout again, since an origin already
+  showing the split publishes nothing, and the new mapping replaces the old. A bare toggle goes out as `on` while the
+  row misses a pane (`missesOriginPane`). The first split to arrive after this Mac asked for one
+  (`AppStore.expectSplit`, set before the forward since the layout can beat the reply) claims the lead and goes through
+  `focusSplitPane`; a refusal, an unknown outcome or a dropped stream clears the request. The origin publishes a pane before starting it, and an
+  attach that came first would create its daemon with the guard, ending the origin's own client too. So these attaches,
+  and every reattach or relaunch of a pane its Mac origin can still start (`RemotePresentationState.originMayStart`) or of
+  a scratch the last layout lists, wait on the origin for the daemon's socket (`attachCommand(awaitsDaemon:)`), with no limit. After 2 s the wait reports
+  `RemoteLinkNotice` `:waiting`, then `:started`: `RemotePaneNotice` shows it, the surface node reads `attachWaiting`,
+  and the pane counts as held, so a removal closes it. The guard stays for a daemon gone after the check. An attached row's scratch is its origin's
   (`Session.scratchFollowsOrigin`): `session.scratch` is refused while the row has no layout (`not connected`) or
   its origin predates `scratchShown` (`too old`). A stopped origin scratch parks and attaches again through the
   reconnect tick (`AppStore.originScratchStopped`), and its lead follows Pane lead below.
@@ -2748,7 +2758,7 @@ It reads `lastAppliedIsDark`. Refuse it outside XCUITest; provide no CLI or skil
   mounts and realizes (a restart or reconnect while hidden leaves it without a surface). A swap also moves a
   pair whose replica has no surface yet, as a slot (`swapPanes(allowingUnrealized:)`), so a pane the origin
   added as its primary takes the primary slot in the same frame. Panes the origin adds attach as the bullet on
-  origin additions says. A locally closed replica stays closed, and local panes keep their layout. Ratio and
+  origin additions says. A locally closed replica stays closed until asked for here, and local panes keep their layout. Ratio and
   keyboard focus stay local; hiding the split maximizes this Mac's focused pane.
 - Confirmed removal closes a mapped replica without requiring acknowledgement, including one already
   held after ssh exited. If it is the last realized replica, it stays until its ssh exits, then the row
@@ -3120,7 +3130,7 @@ It reads `lastAppliedIsDark`. Refuse it outside XCUITest; provide no CLI or skil
     agterm-server refuses `windows`; receipts stay on the window-scoped `catalog.op`.
   - Lead (`site/docs.html#remote-sessions-lead`): claimed on a user's open (`WindowLibrary.takeOpenClaim`), for rows
     the viewer creates, reopens or undoes (`RemoteOperation.claimedRows`) and for the new pane of a split it adds
-    (`claimSplitWhenShown`) and for a pane it restarts (`leadRestartedPane`), never on reconnect or relaunch; a pane reported before its claim is reattached with it
+    (`claimSplitWhenShown`, which focuses it too, on a server window as well) and for a pane it restarts (`leadRestartedPane`), never on reconnect or relaunch; a pane reported before its claim is reattached with it
     (`ZmxLeadBook.claimOnReport`).
 - Under musl every `ServerProcess` spawn re-execs the server as `CleanExec`, which closes inherited
   descriptors in the single-threaded child: musl has no closefrom file action, and Foundation opens files
