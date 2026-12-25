@@ -33,6 +33,9 @@ DMG="$BUILD_DIR/agterm-$VERSION$SUFFIX-x86_64.dmg"
 
 REPO="maxshevelev/agterm"
 TAG="${AGTERM_FORK_TAG:-v$VERSION-intel.1}"
+# Sparkle offers only a higher build number, so intel.2 and later of one upstream version append theirs
+BUILD_NUMBER="$VERSION"
+if [[ "$TAG" =~ -intel\.([0-9]+)$ ]] && [ "${BASH_REMATCH[1]}" -gt 1 ]; then BUILD_NUMBER="$VERSION.${BASH_REMATCH[1]}"; fi
 NOTES="${AGTERM_FORK_NOTES:-}"
 UPDATE_FEED="https://github.com/$REPO/releases/latest/download/appcast.xml"
 APPCAST="$BUILD_DIR/appcast.xml"
@@ -81,7 +84,7 @@ xcodegen generate >/dev/null
 GIT_COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
 xcodebuild -project agterm.xcodeproj -scheme agterm -configuration Release \
   -derivedDataPath "$BUILD_DIR/DerivedData" \
-  MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$VERSION" GIT_COMMIT="$GIT_COMMIT" \
+  MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD_NUMBER" GIT_COMMIT="$GIT_COMMIT" \
   AGTERM_UPDATE_FEED="$UPDATE_FEED" ARCHS=x86_64 build
 [ -d "$APP" ] || { echo "expected app not found: $APP" >&2; exit 1; }
 FEED="$(/usr/libexec/PlistBuddy -c 'Print :SUFeedURL' "$APP/Contents/Info.plist" 2>/dev/null || true)"
@@ -165,10 +168,10 @@ cat >"$APPCAST" <<EOF
   <channel>
     <title>agterm (Intel fork)</title>
     <item>
-      <title>Version $VERSION</title>
+      <title>Version ${TAG#v}</title>
       <pubDate>$(LC_ALL=C date -u '+%a, %d %b %Y %H:%M:%S +0000')</pubDate>
-      <sparkle:version>$VERSION</sparkle:version>
-      <sparkle:shortVersionString>$VERSION</sparkle:shortVersionString>
+      <sparkle:version>$BUILD_NUMBER</sparkle:version>
+      <sparkle:shortVersionString>${TAG#v}</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>$MIN_OS</sparkle:minimumSystemVersion>
       <description sparkle:format="markdown"><![CDATA[$NOTES_MD]]></description>
       <enclosure url="https://github.com/$REPO/releases/download/$TAG/$(basename "$DMG")" $SPARKLE_SIG type="application/octet-stream"/>
