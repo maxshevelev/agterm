@@ -108,6 +108,11 @@ public enum Command: String, Codable, Sendable, CaseIterable {
     case sidebarPanelReload = "sidebar.panel.reload"
     case sidebarPanelCollapse = "sidebar.panel.collapse"
     case sidebarPanelExpand = "sidebar.panel.expand"
+    case sidebarPanelHeight = "sidebar.panel.height"
+    case sidebarPanelAttach = "sidebar.panel.attach"
+    case sidebarProjectionSet = "sidebar.projection.set"
+    case sidebarProjectionShow = "sidebar.projection.show"
+    case sidebarProjectionDelete = "sidebar.projection.delete"
     case notify
     case fontInc = "font.inc"
     case fontDec = "font.dec"
@@ -192,6 +197,10 @@ public enum Command: String, Codable, Sendable, CaseIterable {
     case questionAnswer = "question.answer"
     /// questionPresence is a phone opening or leaving a pane, which keeps that pane's agent questions in its terminal.
     case questionPresence = "question.presence"
+    /// insert types text into the focused field of a page or ask the user is looking at, refusing anything else.
+    case insert = "insert"
+    /// insertSubmit is `insert` into a page, then Return in the same field; its own command so an older app refuses it.
+    case insertSubmit = "insert.submit"
     case recentList = "recent.list"
     case recentOpen = "recent.open"
     case recentClear = "recent.clear"
@@ -219,7 +228,7 @@ public struct ControlArgs: Codable, Sendable, Equatable {
     /// scratch is the target session's scratch identity, or `none`, when a scratch operation was decided.
     public var scratch: String?
     /// attachPending says the caller attaches a pane this command creates, so agterm-server holds its command until
-    /// that attach; a Mac ignores it, its own surfaces attaching at once.
+    /// that attach. A Mac's own surfaces attach at once, so there it only makes `recent.open` start a hidden split.
     public var attachPending: Bool?
     /// timeout is how many seconds an `ask.open` or `pick.open` waits for an answer before its origin cancels it.
     public var timeout: Double?
@@ -299,15 +308,14 @@ public struct ControlArgs: Codable, Sendable, Equatable {
     /// mode-`color` solid background (required, no opacity — it honors the Settings window translucency).
     /// Also `session.overlay.open`'s own background, independent of the session's (nil = the default theme
     /// background, same translucency), `session.hud.open`'s panel background (same rules; `session.hud.update`
-    /// cannot change it — the surface reads it once at creation, so an update IGNORES this field and the live
+    /// cannot change it, so an update ignores this field and the live
     /// panel's color survives into the read-back), and `session.status`'s per-call glyph tint,
     /// lasting until the next `session.status` without a color
     /// (nil = the Settings color).
     public var color: String?
     /// The `#rrggbb` color of the HUD panel's TEXT for `session.hud.open`/`.update`; nil = the terminal
     /// foreground. Separate from `color` because a HUD sets both halves independently, and unlike `color` an
-    /// UPDATE honors it: it rides the body file's header the helper re-reads, so the live panel recolors in
-    /// place.
+    /// update can change the foreground in place.
     public var textColor: String?
     /// The per-call glyph-SILHOUETTE override for `session.status`: a `StatusShape` raw value
     /// (`StatusShape.validNamesList`), dispatcher-validated. Rides the indicator,
@@ -356,7 +364,7 @@ public struct ControlArgs: Codable, Sendable, Equatable {
     public var all: Bool?
     /// For `session.text` / `quick.text`: keep only the last N lines of the full buffer.
     public var lines: Int?
-    /// Direction for `session.go` (`next`|`prev`|`previous`|`first`|`last`), for `workspace.go`
+    /// Direction for `session.go` (see `SessionNavigation.init(wire:)`), for `workspace.go`
     /// (`next`|`prev`|`previous` — a workspace has no attention state and no ends to jump to), for the
     /// reorder form of `session.move` / `workspace.move` (`up`|`down`|`top`|`bottom`), and for
     /// `session.search` (`next`|`prev`|`close`), and `session.overlay.navigate` (`back`|`forward`|`browser`|`finder`).
@@ -379,7 +387,8 @@ public struct ControlArgs: Codable, Sendable, Equatable {
     /// The desktop-notification body for `notify` (required).
     public var body: String?
     /// The program the overlay terminal runs for `session.overlay.open` (e.g. `revdiff`); also the shell
-    /// line `session.restore` pins for the next launch (mode `set` only, typed verbatim — never re-quoted).
+    /// line `session.restore` pins for the next launch or reopen (mode `set` only, typed verbatim,
+    /// never re-quoted).
     public var command: String?
     /// Whether a command surface keeps its "press any key to close" prompt after the command exits instead of
     /// closing: `session.overlay.open --wait`, and `session.new --command … --wait` (the primary session
@@ -533,12 +542,17 @@ public struct ControlArgs: Codable, Sendable, Equatable {
     /// acceptFiles hands a `--html --js` page the paths of files dropped or pasted on it (`--accept-files`); on
     /// `session.companion.page.attach` it says the asking Mac shows such a page.
     public var acceptFiles: Bool?
+    /// fileDrops lets a loopback `--url --js --chromeless` page take dropped files as ordinary drops, contents
+    /// included (`--file-drops`).
+    public var fileDrops: Bool?
     /// chromeless opens an `--html` page, or a `--url` page on a loopback host, with no identity strip (`--chromeless`).
     public var chromeless: Bool?
     /// persistent opens a `--url` page on the saved browser store (`--persistent`) instead of an in-memory one.
     public var persistent: Bool?
     /// browse lets a `--url` page's main frame leave its first origin for any HTTP(S) site (`--browse`).
     public var browse: Bool?
+    /// esc is what a `--url` page's unhandled Esc does, `close` or `hide` (`--esc`).
+    public var esc: String?
     /// image is the absolute path of the picture `session.overlay.open --image` shows instead of running `command`.
     public var image: String?
     /// markdownFile is the absolute path of the markdown file `session.overlay.open --markdown` renders; its
@@ -557,7 +571,8 @@ public struct ControlArgs: Codable, Sendable, Equatable {
     /// value is the answer `session.overlay.submit` hands back from a page, empty being a real answer, or
     /// the initial text of an `ask.open` input field.
     public var value: String?
-    /// page is the page id `session.overlay.result` reads the outcome of, instead of a program's exit status.
+    /// page is the page id `session.overlay.result` reads the outcome of, instead of a program's exit status, and
+    /// the panel page `sidebar.panel.close` and `reload` expect, refused when the window shows another.
     public var page: String?
     /// recipients are the `SESSION:PANE` addresses `msg.send --to` names; the scalar `to` keeps its navigation meaning.
     public var recipients: [String]?
@@ -585,6 +600,10 @@ public struct ControlArgs: Codable, Sendable, Equatable {
     public var until: Double?
     /// wake is a `session.snooze` wake mode by its public name (`never`, `while-blocked`, `on-blocked`).
     public var wake: String?
+    /// ask is the ask id `insert` types into: a session's `ask.id` or a window's `askPending`.
+    public var ask: String?
+    /// sessions are the session targets `sidebar.projection.set` stores, in any order; empty is a valid set.
+    public var sessions: [String]?
 
     public init(name: String? = nil, cwd: String? = nil, targets: [String]? = nil,
                 workspace: String? = nil, workspaceName: String? = nil,
@@ -612,8 +631,8 @@ public struct ControlArgs: Codable, Sendable, Equatable {
                 light: String? = nil, dark: String? = nil,
                 close: Bool? = nil, fontSize: Double? = nil, autoSize: Bool? = nil, mru: Bool? = nil,
                 html: String? = nil, current: Bool? = nil, navigation: Bool? = nil, url: String? = nil,
-                javascript: Bool? = nil, acceptFiles: Bool? = nil, value: String? = nil, page: String? = nil, chromeless: Bool? = nil,
-                persistent: Bool? = nil, browse: Bool? = nil, image: String? = nil, markdownFile: String? = nil, textFile: String? = nil, pdf: String? = nil,
+                javascript: Bool? = nil, acceptFiles: Bool? = nil, fileDrops: Bool? = nil, value: String? = nil, page: String? = nil, chromeless: Bool? = nil,
+                persistent: Bool? = nil, browse: Bool? = nil, esc: String? = nil, image: String? = nil, markdownFile: String? = nil, textFile: String? = nil, pdf: String? = nil,
                 line: Int? = nil,
                 tail: Int? = nil, followFile: Bool? = nil,
                 cancelButton: String? = nil, input: String? = nil,
@@ -707,11 +726,13 @@ public struct ControlArgs: Codable, Sendable, Equatable {
         self.url = url
         self.javascript = javascript
         self.acceptFiles = acceptFiles
+        self.fileDrops = fileDrops
         self.value = value
         self.page = page
         self.chromeless = chromeless
         self.persistent = persistent
         self.browse = browse
+        self.esc = esc
         self.image = image
         self.markdownFile = markdownFile
         self.textFile = textFile
@@ -876,6 +897,9 @@ public struct ControlResult: Codable, Sendable, Equatable {
     /// updates is the Sparkle schedule on `version`, omitted by a build with no update feed.
     public var updates: ControlUpdateStatus?
     public var remotes: ControlRemoteList?
+    /// insert is `unconfirmed` on an `insert` refusal sent after `insertText:` when delivery could not be
+    /// confirmed: the field may have changed. `unsubmitted`: the field holds the text and Return was not pressed.
+    public var insert: String?
 
     public init(id: String? = nil, tree: ControlTree? = nil, text: String? = nil,
                 windows: [ControlWindowNode]? = nil, exitCode: Int? = nil, count: Int? = nil,

@@ -67,8 +67,11 @@ public struct ControlDispatcher {
             return dispatchAppCommand(request)
         case .restoreMode, .zmxList, .zmxPrune, .zmxKill, .zmxKillPane, .zmxReset, .zmxTree, .zmxAttach, .zmxAttachGroup, .zmxPresent, .zmxScreen:
             return await dispatchZmxCommand(request)
-        case .sidebarPanelOpen, .sidebarPanelClose, .sidebarPanelReload, .sidebarPanelCollapse, .sidebarPanelExpand:
+        case .sidebarPanelOpen, .sidebarPanelClose, .sidebarPanelReload, .sidebarPanelCollapse, .sidebarPanelExpand, .sidebarPanelHeight,
+                .sidebarPanelAttach:
             return dispatchSidebarPanelCommand(request)
+        case .sidebarProjectionSet, .sidebarProjectionShow, .sidebarProjectionDelete:
+            return dispatchSidebarProjectionCommand(request)
         case .sessionDetach, .sessionReattach, .workspaceDetach, .workspaceReattach, .windowRemoteDismiss,
              .windowRemoteReconnect:
             return dispatchDetachCommand(request)
@@ -114,6 +117,8 @@ public struct ControlDispatcher {
             return dispatchAskCommand(request)
         case .questionAnswer, .questionPresence:
             return dispatchQuestionCommand(request)
+        case .insert, .insertSubmit:
+            return await dispatchInsert(request)
         case .msgSend, .msgRead, .msgAck:
             return dispatchMessageCommand(request)
         case .sessionHudOpen, .sessionHudUpdate, .sessionHudClose:
@@ -248,7 +253,7 @@ public struct ControlDispatcher {
             return actions.selectSession(request.target, window: request.args?.window, reveal: request.args?.noReveal != true)
         case .sessionGo:
             guard let dir = (request.args?.to).flatMap(SessionNavigation.init(wire:)) else {
-                return ControlResponse(ok: false, error: "session.go requires --to next|prev|first|last|next-attention|prev-attention|back|forward|N")
+                return ControlResponse(ok: false, error: "session.go requires --to next|prev|next-visible|prev-visible|first|last|next-attention|prev-attention|back|forward|N")
             }
             return actions.goSession(window: request.args?.window, direction: dir)
         case .sessionClose:
@@ -361,7 +366,7 @@ public struct ControlDispatcher {
 
     /// Non-nil when `text` carries a NUL: libghostty's key-text field is NUL-terminated and slices at the
     /// first zero, dropping the run's tail while the Return after it still submits the shortened line (#455).
-    private func nulRejection(_ text: String) -> ControlResponse? {
+    func nulRejection(_ text: String) -> ControlResponse? {
         guard text.unicodeScalars.contains(where: { $0.value == 0 }) else { return nil }
         return ControlResponse(ok: false, error: "text must not contain a NUL byte")
     }
@@ -609,7 +614,7 @@ public struct ControlDispatcher {
             guard let mode = ControlSidebarViewMode.parse(request.args?.mode) else {
                 return ControlResponse(ok: false, error: "invalid sidebar mode: \(request.args?.mode ?? "toggle")")
             }
-            return actions.setSidebarViewMode(mode)
+            return actions.setSidebarViewMode(mode, window: request.args?.window)
         case .sidebarFlaggedLayout:
             guard let mode = ControlFlaggedLayoutMode.parse(request.args?.mode) else {
                 return ControlResponse(ok: false, error: "invalid flagged layout: \(request.args?.mode ?? "toggle")")

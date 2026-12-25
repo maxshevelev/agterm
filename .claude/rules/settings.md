@@ -207,18 +207,23 @@ paths:
   host-free parsing. Wrapped argv capture never runs `zmx list`, which probes daemons one at a time with up
   to 1 s each (#1042): `ZmxDaemonForeground` reads each daemon's pid from its socket (`LOCAL_PEERPID`,
   answered by the kernel while the daemon is stopped), takes its one terminal-owning child
-  (`ZmxDaemonLeader`) and parses that terminal's foreground group the same way. A live hidden split is
+  (`ZmxDaemonLeader`) and parses that terminal's foreground group the same way.
+  It connects only to a daemon it has not matched yet: a connection to a stopped daemon stays in its queue of 128, and
+  once that is full `zmx list`, `attach` and `kill` read the refusal as a dead daemon and delete the socket. A live hidden split is
   captured while its backing surface exists; an ordinary or rerun hidden split remains nil.
-  At exit a live split with no surface yet is read through its daemon too, under the autosave's directory rule, and what
+  At exit a live pane with no surface yet is read through its daemon too, under the autosave's directory rule, and what
   the daemon answers outranks the pending argv, an idle shell included: that argv is from the previous run.
   A lookup miss leaves that pane unread and no other; once the deadline passes, no further pane read starts.
+  A launch that quits before its scene mounts runs the capture too (`AppDelegate.flushUnmountedLaunch`, #1352) and saves
+  only windows holding sessions, since one whose file could not be read is an empty tree over an intact file.
   Strip login `-` before shell recognition; a known shell with only flags is idle and omitted, while
   scripts/payload args remain, including `/bin/sh <script>`.
   System shutdown, restart, and logout skip quit confirmation so `applicationWillTerminate` can capture
   commands and flush stores. Force quit preserves earlier snapshots/cwd but skips this exit path.
   Replay arms ONLY on a launch restore: `session(from:launchRestore:)` copies
-  `foregroundCommand`/`splitForegroundCommand` (like the pending override) under `launchRestore` alone,
-  so a mid-run window reopen or Reopen Closed Item comes back a plain shell.
+  `foregroundCommand`/`splitForegroundCommand` under `launchRestore` alone, so a mid-run window reopen or
+  Recent Closed reopen never replays a capture. `session(from:)` arms the `session.restore` pins on every
+  rebuild, both reopens included, since the rebuilt session gets new surfaces.
   Consumption is one-shot AND durable, and that rests on WHERE the launch arms it.
   `session(from:launchRestore:)` seeds the TRANSIENT `pendingForegroundCommand`/
   `pendingSplitForegroundCommand`, which `snapshot()` does not serialize, and leaves the persisted fields
@@ -310,9 +315,10 @@ paths:
   A `hiddenByDefault` case (`backForward`, `workspaceName`, `customCommands`, `overlayToggle` and `snoozed`) is governed by
   `shownInterfaceElements` instead, the same shape with the opposite sense, and its name in the hidden list is ignored. Attention
   has its separate default-off setting.
-  `updates` is the one state-shown control (CLAUDE.md): its button sits at the far right outside the group counts and
+  `updates` is one of the two state-shown controls (CLAUDE.md): its button sits at the far right outside the group counts and
   shows only while `UpdateFlow.showsIcon` holds, a scheduled find Sparkle left to it; hiding the element hides the
   button and leaves Sparkle silent until Check for Updates, `update check` or a later launch's check.
+  The other is a workspace's triangle, shown only while the workspace has rows ([[sidebar]]).
   `Info.plist` sets `SUAllowsAutomaticUpdates` false: Sparkle's silent download bypasses its user driver on the find,
   so the button stays hidden while the staged update waits for a quit or Sparkle's week-long impatient re-offer.
   `workspaceName` leads the identity as `workspace — session — window`, looked up from the ACTIVE SESSION

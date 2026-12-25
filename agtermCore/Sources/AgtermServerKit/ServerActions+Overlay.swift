@@ -106,8 +106,8 @@ extension ServerActions {
 
     static func pageOverlay(_ page: HtmlSource, options: ControlSessionOverlayOpenOptions) -> HtmlOverlay {
         HtmlOverlay(source: page, navigation: options.navigation, javascript: options.javascript, acceptFiles: options.acceptFiles,
-                    chromeless: options.chromeless, persistent: options.persistent, browse: options.browse, clicked: options.clicked, textLog: options.textLog,
-                    markdownLinks: options.markdownLinks, imagePixels: options.imagePixels)
+                    fileDrops: options.fileDrops, chromeless: options.chromeless, persistent: options.persistent, browse: options.browse, esc: options.esc,
+                    clicked: options.clicked, textLog: options.textLog, markdownLinks: options.markdownLinks, imagePixels: options.imagePixels)
     }
 
     /// setSessionOverlayVisibility hides or shows the pages shown on the presenting Mac, as a Mac origin does; a program
@@ -156,7 +156,7 @@ extension ServerActions {
         await textPageAction(target, window: window, pane: pane, .wrap(mode))
     }
 
-    /// setSessionOverlayExpand sets the layout of the JSON Lines page the presenting Mac shows in the addressed slot.
+    /// setSessionOverlayExpand sets the layout of the JSON Lines, CSV or TSV page the presenting Mac shows in the addressed slot.
     public func setSessionOverlayExpand(_ target: String?, window: String?, pane: OverlayPane?,
                                         mode: ControlToggleMode) async -> ControlResponse {
         await textPageAction(target, window: window, pane: pane, .expand(mode))
@@ -195,7 +195,8 @@ extension ServerActions {
         case .wrap(let mode): if case .failure(let refused) = store.setTextWrap(session.id, pane: pane, mode: mode) { failure = refused.message }
         case .expand(let mode): if case .failure(let refused) = store.setTextExpand(session.id, pane: pane, mode: mode) { failure = refused.message }
         case .search: if case .failure(let refused) = store.textSearchPage(session.id, pane: pane) { failure = refused.message }
-        case .changes, .files: if case .failure(let refused) = store.textChangesPage(session.id, pane: pane) { failure = refused.message }
+        case .changes: if case .failure(let refused) = store.textChangesPage(session.id, pane: pane) { failure = refused.message }
+        case .files: if case .failure(let refused) = store.textFilesPage(session.id, pane: pane) { failure = refused.message }
         }
         return ControlResponse(ok: false, error: failure)
     }

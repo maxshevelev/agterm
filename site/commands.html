@@ -119,6 +119,7 @@
           <a href="#sidebar">sidebar</a>
           <a href="#notify">notify</a>
           <a href="#msg">msg</a>
+          <a href="#insert">insert</a>
           <a href="#font">font</a>
           <a href="#theme">theme</a>
           <a href="#keymap">keymap</a>
@@ -296,7 +297,7 @@
               <code>htmlOverlays</code> (the pages in the overlay slots as
               <code
                 >{pane?, file?, cwd?, url?, image?, markdown?, document?, text?, pdf?, state, error?, page?, title?,
-                canGoBack?, canGoForward?, navigation?, javascript, acceptFiles, chromeless, persistent, browse, zoom?,
+                canGoBack?, canGoForward?, navigation?, javascript, acceptFiles, fileDrops, chromeless, persistent, browse, esc?, zoom?,
                 id, hidden?, remote?, replica?, clicked?}</code
               >, one of file, url, image, markdown, document, text and pdf set, <code>document</code> being a ⌘-clicked
               HTML file shown with its scripts off and no bridge, <code>clicked</code> marking a page a terminal click
@@ -321,7 +322,7 @@
               snoozed, the read side of <code class="nowrap">session snooze</code>),
               <code>parent</code> (a companion's parent session id, the read side of
               <code class="nowrap">session new --parent</code>; omitted for a top-level session),
-              <code>collapsed</code> (<code>true</code> only for a parent whose companions are folded, the read side of
+              <code>collapsed</code> (<code>true</code> only for a parent whose companions are saved folded, the read side of
               <code class="nowrap">session collapse</code>/<code class="nowrap">expand</code>; omitted otherwise),
               <code>content</code> (<code>&quot;page&quot;</code> for a page session, the read side of
               <code class="nowrap">session overlay open --companion</code> or <code>--page</code>; omitted for a
@@ -333,7 +334,11 @@
               when untinted), <code>status</code>, <code>statusPane</code>, <code>statusBlink</code>,
               <code>statusColor</code>, <code>statusShape</code>, <code>statusChangedAt</code> (when the status was last
               set, in epoch seconds on the same clock as an event's <code>ts</code>; omitted before any set, refreshed
-              by every set including idle and repeated values, and retained for a restored or promoted completion), <code>lastSelectedAt</code> (when
+              by every set including idle and repeated values, and retained for a restored or promoted completion),
+              <code>statusSince</code> (when the status last changed to its current value, idle included, in epoch
+              seconds; retained for a restored completion; a row from another host carries that host's time when it
+              sends one, agterm 0.49.0 or later on a Mac or agterm-server, and this Mac's otherwise),
+              <code>lastSelectedAt</code> (when
               the session last became or stopped being its window's selected session, in epoch seconds; persisted,
               omitted when no selection has been recorded, including a session restored from a build that did not record
               it), <code>foreground</code> / <code>splitForeground</code> (each pane's live foreground argv, omitted at
@@ -386,13 +391,15 @@
               side of <code class="nowrap">workspace focus</code>, distinct from <code>active</code>; reported
               independently of whether the filter is applied, so a workspace row renders iff
               <code
-                >sidebarVisible &amp;&amp; ((sidebarMode == "tree" &amp;&amp; (!workspaceFilter || focused)) ||
-                (sidebarMode == "flagged" &amp;&amp; sidebarFlaggedLayout == "tree" &amp;&amp; one of its sessions is
-                flagged))</code
+                >sidebarVisible &amp;&amp; ((sidebarMode == "tree" &amp;&amp; activeProjection == null &amp;&amp;
+                (!workspaceFilter || focused)) || (activeProjection != null &amp;&amp; one of its sessions is listed in
+                that projection's sessions and not hidden by a snooze) || (sidebarMode == "flagged" &amp;&amp;
+                sidebarFlaggedLayout == "tree" &amp;&amp; one of its sessions is flagged and not hidden by a
+                snooze))</code
               >
               — no workspace row at all with the sidebar hidden or under the flat flagged list; in the ordinary tree,
-              the whole tree while the filter is off and only the members while it is on; in the flagged tree, the
-              workspaces holding a flagged session, whatever the filter says),
+              the whole tree while the filter is off and only the members while it is on; in the flagged tree and a
+              projection, the workspaces holding a session they show, whatever the filter says),
               <code>collapsed</code> (the read side of <code class="nowrap">workspace collapse</code>/<code
                 class="nowrap"
                 >expand</code
@@ -411,6 +418,10 @@
               on active sessions; a Settings toggle with no command),
               <code>attentionNavigationAcrossWindows</code> (whether the GUI attention keys walk every open window; a
               Settings toggle with no command), <code>sidebarVisible</code>, <code>sidebarMode</code>,
+              <code>activeProjection</code> (the projection the sidebar shows, omitted when none; the read side of
+              <code class="nowrap">sidebar projection show</code>), <code>projections</code> (each of the window's
+              projections as <code>name</code> and <code>sessions</code>, its live members in tree order, sorted by
+              name; omitted when there are none),
               <code>canGoBack</code> and <code>canGoForward</code> (whether
               <code>session go --to back|forward</code> has a session to go to; live, so <code>tree</code>-only, and
               omitted by an agterm-server host), <code>linkOpenMode</code> (<code>browser</code>, <code>overlay</code>,
@@ -642,8 +653,9 @@
               <code class="nowrap">session go</code>
               navigation is scoped to the marked workspaces' sessions, and an explicit
               <code class="nowrap">session select</code> of a session outside the set suspends the filter while keeping
-              the set — in TREE mode only, since the flagged list ignores the marked set, so a selection made there
-              leaves the filter applied. Read membership back via the workspace node's <code>focused</code> field.
+              the set — in the ordinary tree only, since the flagged list and a projection ignore the marked set, so a
+              selection made there leaves the filter applied. Read membership back via the workspace node's
+              <code>focused</code> field.
             </p>
             <p class="note">
               A narrowing mode CAN move the selection: when
@@ -718,7 +730,7 @@
               <strong>Returns</strong> <code>result.id</code>.
             </p>
             <p class="note">
-              Read the open/closed state back via the workspace node's
+              Read the saved fold back via the workspace node's
               <code>collapsed</code> field (<code>true</code> when collapsed, omitted when expanded).
             </p>
           </div>
@@ -733,8 +745,9 @@
               <code>result.id</code>.
             </p>
             <p class="note">
-              To toggle a workspace, read its <code>collapsed</code> field off <code>tree</code> first, then call
-              <code>expand</code> or <code>collapse</code>.
+              To toggle a workspace's saved fold, read its <code>collapsed</code> field off <code>tree</code> first, then
+              call <code>expand</code> or <code>collapse</code>. A workspace opened to reveal a
+              session still reports its saved fold.
             </p>
           </div>
         </section>
@@ -1121,7 +1134,8 @@
               <code class="nowrap">workspace filter on</code>.
             </p>
             <p>
-              Selecting another session opens the folded workspace or parent holding it and scrolls to it. If you fold
+              Selecting another session opens the folded workspace or parent holding it and scrolls to it; the group folds
+              again once it holds no selected session. If you fold
               the active session away by hand, selecting it again leaves it folded.
               <code>--no-reveal</code> (wire <code>noReveal</code>) skips that for this selection, also after the sidebar
               is hidden and shown or changes mode, until another selection or a change of its parent. A plain
@@ -1180,16 +1194,23 @@
 
           <div class="cmd">
             <div class="sig">
-              agtermctl session go --to next|prev|first|last|next-attention|prev-attention|back|forward|N [--window W]
+              agtermctl session go --to next|prev|next-visible|prev-visible|first|last|next-attention|prev-attention|back|forward|N [--window W]
             </div>
             <div class="wire">session.go</div>
             <p>
               Move the selection relative to the current one — there is no
-              <code>--target</code>. It operates over the visible, filtered set: the flagged sessions in flagged mode,
-              the marked workspaces' sessions while the focus filter is applied, else all. <code>next</code>/<code
+              <code>--target</code>. It operates over the visible, filtered set: the shown projection's sessions, else the
+              flagged sessions in flagged mode, the marked workspaces' sessions while the focus filter is applied, or
+              all. Sessions hidden by a snooze are left out of every set. <code>next</code>/<code
                 >prev</code
               >
-              wrap at the ends; <code>next-attention</code> / <code>prev-attention</code> step only through sessions
+              wrap at the ends. <code>next-visible</code> and <code>prev-visible</code> also wrap but skip sessions in collapsed
+              workspaces and companions under folded parents. With the sidebar visible,
+              steps follow the groups open on screen. The <code>collapsed</code> field in <code>tree</code> reports the saved
+              fold, so a step can enter a workspace marked <code>collapsed</code>. With the sidebar hidden, steps use saved
+              folds but count the only focused workspace as open in the ordinary tree.
+              In Flagged, only the tree layout has workspace folds and companions never nest.
+              <code>next-attention</code> / <code>prev-attention</code> step only through sessions
               needing attention (status <code>blocked</code> or <code>completed</code>, plus <code>active</code> when
               <strong>Settings ▸ Agent Status ▸ Attention navigation includes active sessions</strong> is on), also
               wrapping, always within the addressed window. <code>back</code>/<code>forward</code> step through the
@@ -1747,7 +1768,8 @@
               after a relaunch. Settings ▸ Interface ▸ Session info shows it always, in the flagged view only, or never,
               without clearing it. A set or clear that changes the line shown emits <code>tree.changed</code>. A session
               attached from another Mac also shows that Mac's line, and a line set here wins over it. Origin expiry
-              clears the mirrored line; a line set here remains until cleared or its own expiry.
+              clears the mirrored line; a line set here remains until cleared or its own expiry. A paired iPhone's
+              session list shows the line whatever the setting says.
             </p>
           </div>
 
@@ -1793,9 +1815,9 @@
               Color a session's sidebar row so it stands out at a glance, for example red for production and green for
               development. COLOR is one of <code>red</code>, <code>orange</code>, <code>yellow</code>,
               <code>green</code>, <code>blue</code>, <code>purple</code>, <code>gray</code>, <code>teal</code>,
-              <code>pink</code>, <code>brown</code>, <code>indigo</code> or <code>mint</code>, the macOS system colors,
-              so they follow light and dark mode, or a <code>#rrggbb</code> hex for any other color, which stays the
-              same in both modes and reads back lowercase with its <code>#</code>. <code>--on</code> picks what the
+              <code>pink</code>, <code>brown</code>, <code>indigo</code> or <code>mint</code>, the macOS system colors
+              (pink is agterm's own, to stay apart from red), so they follow light and dark mode, or a
+              <code>#rrggbb</code> hex for any other color, which stays the same in both modes and reads back lowercase with its <code>#</code>. <code>--on</code> picks what the
               color shows on: <code>icon</code>, <code>name</code> or <code>icon,name</code>. Without it a recolor keeps
               the row's placement and an untinted row starts on the icon. <code>clear</code> removes the tint and
               refuses <code>--on</code>.
@@ -1877,8 +1899,8 @@
             </div>
             <div class="wire">session.restore</div>
             <p>
-              Pin the command a pane re-runs on the next launch, overriding the captured foreground. Provide exactly one
-              form: a
+              Pin the command a pane re-runs on the next launch, or when its closed session or window is reopened,
+              overriding the captured foreground. Provide exactly one form: a
               <code>&lt;command&gt;</code> shell line to pin, <code>--none</code> to pin nothing (the pane restores a
               plain shell, suppressing the captured command), or <code>--clear</code> to drop the override and go back
               to auto-capture. Read back as the session node's <code>restoreCommand</code> (main pane) or
@@ -1887,8 +1909,8 @@
               <code>agterm-server keeps every pane running</code>.
             </p>
             <p class="note">
-              The override is written now and consumed on the <em>next</em> launch — it never touches the running
-              session — and it is <em>sticky</em>: it stays set until cleared. It wins over the
+              The override is written now and consumed on the <em>next</em> launch, or when the closed session or
+              its closed window is reopened — it never touches the running session — and it is <em>sticky</em>: it stays set until cleared. It wins over the
               session's own <code class="nowrap">session new --command</code> as well as the captured foreground — a
               pinned line (or <code>--none</code>) suppresses it, so a restored command session no longer takes the exec
               path, nor in rerun mode its <code>--wait</code> close-on-exit behavior. The pin runs in <code>rerun</code> mode, and in
@@ -1898,7 +1920,8 @@
               and returns a note naming the active mode; <code>--clear</code> works in every mode. A pin never opts one
               session out of live mode. Deliberate pins bypass <code>restore-denylist.conf</code>, since it names its
               command deliberately. A split hidden at quit keeps its identity and pin; showing it after restart creates
-              the pane and applies the saved policy. It exists for non-idempotent commands like
+              the pane and applies the saved policy. If the pin is changed before that pane's shell starts, the pane
+              opens a plain shell this time and runs neither the old line nor the command it had before. It exists for non-idempotent commands like
               <code class="nowrap">claude --resume … --fork-session</code>: a <code>SessionStart</code> hook can rewrite
               it to the live session id on every start so the next restart reattaches instead of forking.
             </p>
@@ -2093,8 +2116,8 @@
           </div>
           <div class="cmd">
             <div class="sig">
-              agtermctl session overlay open --url URL [--navigation | --chromeless] [--js] [--persistent] [--browse]
-              [--size-percent N [--width PT] [--height PT]] [--background-color #rrggbb] [--follow] [--pane left|right]
+              agtermctl session overlay open --url URL [--navigation | --chromeless [--file-drops]] [--js] [--persistent] [--browse]
+              [--esc close|hide] [--size-percent N [--width PT] [--height PT]] [--background-color #rrggbb] [--follow] [--pane left|right]
               [--target T] [--window W]
             </div>
             <div class="wire">session.overlay.open</div>
@@ -2110,6 +2133,26 @@
               With no bridge it closes with ⌘W, <code>session overlay close</code>, or, with <code>--js</code>, its own
               <code>window.close()</code> where the web view accepts it. A loopback port can forward another machine's
               content, so open only a server you trust.
+            </p>
+            <p>
+              <code>--file-drops</code>, with <code>--js</code> and <code>--chromeless</code>, lets the page take dropped
+              files as in a browser: an ordinary <code>drop</code> event with the files in <code>dataTransfer</code>. The
+              page and its server can read the contents of every file and folder dropped. Pasted files and file promises
+              stay refused, and so does the flag with <code>--companion</code> and <code>--page</code> (<a
+                href="docs.html#page-bridge-file-drops"
+                >files dropped on a local web app</a
+              >). Read it back as <code>htmlOverlays[].fileDrops</code>, which says how the page was opened: an older
+              agterm showing it for another Mac, and the iPhone, still refuse the drop. An app predating the flag, still
+              running across an upgrade, ignores it and omits the field.
+            </p>
+            <p>
+              With <code>--esc close</code> or <code>--esc hide</code>, Esc or ⌘. closes or hides the page. A pane page hides
+              alone; a session-wide page hides all the session's program and page overlays. The site gets the key first
+              and keeps it by calling <code>preventDefault()</code>; closing a dialog without cancelling the key can
+              dismiss the overlay too. A page that failed to load closes or hides at once. Without the flag Esc stays with the page.
+              Refused with <code>--companion</code> and <code>--page</code>. Read it back as <code>esc</code>, omitted
+              when unset. The iPhone ignores it, and so does a running agterm that predates the flag, whether it opens the
+              page or shows it for another Mac.
             </p>
             <p class="note">
               The server must be reachable from the agterm the command reaches, where <code>localhost</code> points:
@@ -2178,8 +2221,9 @@
               Render a <code>.md</code> or <code>.markdown</code> file as a page in the terminal's theme, the same view
               a ⌘-click on its path opens. Code blocks are highlighted, task lists show their boxes, and headings get
               the anchors README tables of contents link to. Pictures kept in the file's own folder are embedded, up to
-              256 of them; any other picture shows its alt text, and nothing is fetched from the network. Raw HTML in
-              the file is shown as text and the page runs none of its own script; a web link opens in the default
+              256 of them; any other picture shows its alt text, and nothing is fetched from the network. On the Mac a
+              <code>&lt;details&gt;</code> section opens and closes with a click and HTML comments are hidden; other raw HTML
+              in the file is shown as text and the page runs none of its own script; a web link opens in the default
               browser after the usual confirmation, a <code>#heading</code> link scrolls, and any other link is plain
               text. With <code>--navigation</code>, which a ⌘-clicked file asks for, a relative link to another
               <code>.md</code> or <code>.markdown</code> file in its folder or below opens that file in the same page,
@@ -2221,7 +2265,7 @@
               2 MB, so a file of any size opens and none is refused for size. <code>--follow-file</code> follows the end
               as the file grows, with the last 5,000 lines unless <code>--tail</code> says otherwise; it is not
               <code>--follow</code>, which selects the session. A bar on the page shows the follow state and the lines
-              shown; a scroll up pauses, and scrolling back to the bottom or Resume follows again. A rotated, truncated
+              shown; a scroll up pauses, and scrolling back to the bottom or pressing Paused follows again. A rotated, truncated
               or recreated file is picked up by the next check, and a missing one shows waiting until it returns.
               Neither takes <code>--line</code>; on a session a presenting Mac shows, a log page opens there when its
               agterm shows live text pages and is refused otherwise (see <a href="#zmx">remote sessions</a>). The wire
@@ -2252,18 +2296,21 @@
             </div>
             <div class="wire">session.overlay.search</div>
             <p>
-              Search the text or log page in the slot, never the terminal under it, which is
+              Search the text, log or markdown page in the slot, never the terminal under it, which is
               <code>session search</code>. Matching is case-insensitive plain text and every match is highlighted; give
               exactly one of a query and a step. A step moves to the next or previous match, wrapping, and pauses a
               following log page; it is refused <code>no search query: set one first</code> without a query and
               <code>page not loaded</code> before the page exists, while a query set then runs when it loads. An empty
               slot answers <code>no overlay</code>, a program <code>the overlay is not an html page</code>, and any
-              other page <code>no text page</code>. A slot shown on a presenting Mac runs it there and answers with that
-              Mac's result, as <code>follow</code>, <code>changes</code> and <code>wrap</code> do; a presenting agterm
-              too old for live text pages answers <code>remote page: search it on the Mac that shows it</code>.
+              other page <code>no text page</code>; an agterm whose viewer cannot search markdown answers
+              <code>this viewer does not search markdown pages</code>. A slot shown on a presenting Mac runs it there
+              and answers with that Mac's result, as <code>follow</code>, <code>changes</code> and <code>wrap</code>
+              do; a presenting agterm too old for live text pages answers
+              <code>remote page: search it on the Mac that shows it</code>.
               <strong>Returns</strong> <code>result.text</code> as <code>N of M</code> for a step; read back
               <code>htmlOverlays[].text.search</code>: <code>query</code>, <code>matches</code> and
-              <code>current</code> (from 1, 0 with no match), omitted with no query.
+              <code>current</code> (from 1, 0 with no match), omitted with no query; a markdown page reports the same
+              under <code>htmlOverlays[].markdownView.search</code>.
             </p>
           </div>
           <div class="cmd">
@@ -2288,13 +2335,18 @@
             </div>
             <div class="wire">session.overlay.files</div>
             <p>
-              Show one file of the <code>.diff</code> or <code>.patch</code> page in the slot, named by its number from
-              1 or by its path as the page's file list shows it, as picking it from that list does: its header goes
-              under the bar and its first change becomes current. It is refused <code>no file X</code> for a number or
-              path the page does not list, and otherwise as <code>changes</code> is. <strong>Returns</strong>
-              <code>result.text</code> as <code>N of M: path</code>; read back <code>htmlOverlays[].text.files</code>:
-              <code>count</code>, <code>current</code> and <code>path</code>, the file in view, omitted on any other
-              page.
+              Show one file of the <code>.diff</code> or <code>.patch</code> page in the slot, or one heading of the
+              markdown page, named by its number from 1 or by its text as the page's list shows it, as picking it from
+              that list does: a file's header goes under the bar and its first change becomes current, a heading goes
+              to the top. A number wins over a name, and of equal names the first. It is refused <code>no file X</code>
+              or <code>no heading X</code> for one the page does not list, <code>no diff or markdown page</code> for
+              any other page, <code>this viewer lists no markdown headings</code> from an agterm whose viewer cannot,
+              and otherwise as <code>changes</code> is. <strong>Returns</strong> <code>result.text</code> as
+              <code>N of M: name</code>; read back <code>htmlOverlays[].text.files</code> on a diff page and
+              <code>htmlOverlays[].markdownView.files</code> on a markdown page: <code>count</code>,
+              <code>current</code> and <code>path</code>, the file or heading in view, omitted on any other page and on
+              a markdown page with no headings, or whose headings are all inside closed <code>&lt;details&gt;</code>
+              sections, where <code>--go</code> still works.
             </p>
           </div>
           <div class="cmd">
@@ -2318,9 +2370,10 @@
             <div class="wire">session.overlay.expand</div>
             <p>
               Lay the records of the <code>.jsonl</code> or <code>.ndjson</code> page in the slot out over indented
-              rows, show them as written, or toggle between the two, as its bar's Expand button and <code>e</code> do. A
-              page opens as written and keeps its choice until it closes. It is refused
-              <code>no JSON Lines page</code> for any other page,
+              rows, or line up the columns of a <code>.csv</code> or <code>.tsv</code> page; <code>off</code> shows the
+              file as written, and <code>toggle</code> switches, as the bar's Expand or Columns button and
+              <code>e</code> do. A JSON Lines page opens as written and a CSV or TSV page in columns; each keeps its
+              choice until it closes. It is refused <code>no JSON Lines, CSV or TSV page</code> for any other page,
               <code>log page: expand works on a static page</code> for one opened with <code>--tail</code> or
               <code>--follow-file</code>, and <code>remote page: expand it on the Mac that shows it</code> from a
               presenting agterm too old for it. <strong>Returns</strong> <code>result.text</code>,
@@ -2525,7 +2578,7 @@
               overlay; omit it for the session-wide one.
             </p>
             <p class="note">
-              A <a href="#hud">HUD</a> runs the app's own painter, not a caller's program, so there is no status to
+              A <a href="#hud">HUD</a> shows the app's own message, not a caller's program, so there is no status to
               report and the session-wide arm errors <code>no overlay result: the slot holds a hud</code>. The
               <code>--pane</code> arm is unaffected — a HUD only ever takes the session-wide slot. An HTML page has no
               exit status either and errors <code>no overlay result: the slot holds an html page</code> on either arm;
@@ -2684,13 +2737,11 @@
               <code class="nowrap">--position top --size-percent 100</code> they make a caption: a strip across the top
               as tall as its text. Both read back, as <code>sticky</code> and <code>frame</code>.
               <code>--background-color</code> gives the panel its own solid background, read once when the panel is
-              created, while <code>--text-color</code> colors the TEXT and rides the panel's body file, so an update can
-              change it. Both effective shares read back, as <code>sizePercent</code> and <code>heightPercent</code>,
+              created, while <code>--text-color</code> colors the TEXT, and an update can change it. Both effective shares read back, as <code>sizePercent</code> and <code>heightPercent</code>,
               and both colors as <code>backgroundColor</code> and <code>textColor</code>.
             </p>
             <p class="note">
-              Message and detail cap at 256 characters and reject control characters, newline included — the panel
-              prints straight into a live terminal, and
+              Message and detail cap at 256 characters and reject control characters, newline included;
               <code>--detail</code> is the second line on offer. A second <code>hud</code> replaces the first and
               <code class="nowrap">session overlay open</code>
               replaces a HUD, but a HUD over a RUNNING program errors
@@ -2701,7 +2752,8 @@
               bold, italic, strikethrough, nested lists, code blocks, block quotes, rules and tables, with raw HTML
               staying literal. A link shows its label, underlined when a ⌘-click opens it: <code>http</code>,
               <code>https</code>, <code>mailto</code> and <code>ftp</code> open, a local <code>file://</code> link is
-              revealed in Finder, and a link to anything else is its plain label. That ⌘-click is the one click the
+              revealed in Finder, and a link to anything else is its plain label. A link cut by the row or column limit
+              is no longer clickable. That ⌘-click is the one click the
               panel takes, and it moves no focus. It raises the message cap to 4096 characters and allows newlines and
               tabs in it; the detail keeps the plain rules. A message that renders nothing visible is refused like an
               empty one. A single newline inside a paragraph is a space, so end a line with two spaces or a backslash,
@@ -2712,8 +2764,8 @@
               framed in box-drawing borders with a rule under its header. <code>--file FILE</code> reads the message
               from a UTF-8 file instead of the argument (exactly one of the two), once per command with nothing watching
               it, dropping one trailing newline; an unreadable or non-UTF-8 file fails in <code>agtermctl</code> before
-              anything is sent. <code>--font-size PT</code> (6–72) sets the panel's own font for its surface and its
-              measurement, fixed for the panel's life; omitted, the panel uses the session's size at open. A window
+              anything is sent. <code>--font-size PT</code> (6–72) sets the panel's own font for drawing and
+              measuring it, fixed for the panel's life; omitted, the panel uses the session's size at open. A window
               resize or divider drag re-measures the panel by itself. Both read back, as <code>markdown</code> and
               <code>fontSize</code>.
             </p>
@@ -2731,7 +2783,7 @@
             </div>
             <div class="wire">session.hud.update</div>
             <p>
-              Repaint the live panel in place — no re-spawn, no blink. It REPLACES the whole spec rather than patching
+              Repaint the live panel in place, with no blink. It REPLACES the whole spec rather than patching
               it, so
               <code>--detail</code>, <code>--spinner</code>, <code>--position</code>, and <code>--text-color</code>,
               <code>--pane</code>, and <code>--pane-id</code> must be repeated to survive; an omitted one drops. It
@@ -2740,11 +2792,10 @@
               <code>pane not visible</code>. Errors <code>no hud</code> when none is up.
             </p>
             <p class="note">
-              It takes no <code>--background-color</code>: the surface reads that once at creation, so only a fresh
+              It takes no <code>--background-color</code>: the panel keeps the color it opened with, so only a fresh
               <code>session hud</code> can change it. A <code>color</code> sent on an update over the raw protocol is
               ignored for the same reason, and the read-back keeps naming the color the panel actually paints.
-              <code>--text-color</code> is the half that CAN change: it rides the body file the panel's painter re-reads
-              every tick, so the live text recolors with no re-spawn. The font is fixed the same way:
+              <code>--text-color</code> is the half that CAN change: the live text recolors in place. The font is fixed the same way:
               <code>update</code> takes no <code>--font-size</code>, and a raw protocol update carrying
               <code>fontSize</code> errors
               <code>session.hud.update: --font-size is fixed at open; reopen the hud to change it</code>.
@@ -3411,14 +3462,20 @@
           </div>
 
           <div class="cmd">
-            <div class="sig">agtermctl sidebar mode [tree|flagged|toggle]</div>
+            <div class="sig">agtermctl sidebar mode [tree|flagged|toggle] [--window W]</div>
             <div class="wire">sidebar.mode</div>
             <p>
-              Flip the sidebar view between the workspace tree and the flagged working set. In its default flat layout
-              each row is labeled
+              Flip the sidebar view between the workspace tree and the flagged working set, in the frontmost window or
+              the one <code>--window</code> names. In its default flat layout each row is labeled
               <code class="nowrap">session : workspace</code> even across workspaces. <code>toggle</code> is the
-              default; idempotent; persisted per-window. Read back via the tree's <code>sidebarMode</code>.
+              default; <code>tree</code> and <code>flagged</code> are idempotent; persisted per-window. Read back via
+              the tree's <code>sidebarMode</code>.
               <code class="nowrap">sidebar flagged-layout</code> picks how the flagged view is arranged.
+            </p>
+            <p class="note">
+              Every mode leaves a shown projection: <code>tree</code> and <code>toggle</code> return to the ordinary
+              tree with the workspace filter as it was, even with nothing flagged, and <code>flagged</code> goes to the
+              flagged view.
             </p>
             <p class="note">
               While in <code>flagged</code> mode, <code class="nowrap">session go</code> navigation, the Ctrl-Tab
@@ -3429,6 +3486,48 @@
               <code>flagged</code> when it is unflagged, and <code>tree</code> when an applied workspace filter hides a
               session that was selected in the flagged view. The most recently used session still visible is selected
               instead — read back as <code>active</code> on the session node.
+            </p>
+          </div>
+
+          <div class="cmd">
+            <div class="sig">agtermctl sidebar projection set &lt;name&gt; [&lt;session&gt;...] [--window W]</div>
+            <div class="wire">sidebar.projection.set</div>
+            <p>
+              Store sessions as a named projection of a window: a list the sidebar can show in place of the ordinary
+              tree, under the sessions' workspace rows in tree order. Sessions are ids, unique prefixes or
+              <code>active</code>, all of that window; none stores an empty projection. It replaces the projection's
+              sessions as a whole, does not show it, and refuses the whole call when one session is unknown. Replacing
+              the shown projection's sessions updates the sidebar in place: the selected session stays selected and the
+              multi-selection drops sessions no longer listed. Setting the same sessions again changes nothing. A name
+              is 1 to 64 characters. Read back via the tree's <code>projections</code>.
+            </p>
+            <p class="note">
+              Projections live in memory, per window: a restart or a closed window drops them, and window restore never
+              captures them. A member session closed and brought back by undo returns to its projections, unless a later
+              <code>set</code> left it out.
+            </p>
+          </div>
+
+          <div class="cmd">
+            <div class="sig">agtermctl sidebar projection show &lt;name&gt; [--window W]</div>
+            <div class="wire">sidebar.projection.show</div>
+            <p>
+              Show a projection in the sidebar as part of the tree. Workspaces with none of its sessions have no row, a
+              listed companion nests under its parent, which shows even when not listed, snoozed sessions stay hidden,
+              and the workspace filter does not apply. Navigation, the
+              Ctrl-Tab switcher and close reselection stay inside it while it shows a session; closing its last one
+              selects the most recently used session in the window. A selection it hides moves to the most recently
+              used session it shows. Showing the projection already shown changes nothing; an unknown name errors. Read
+              back via the tree's <code>activeProjection</code>; <code class="nowrap">sidebar mode</code> leaves it.
+            </p>
+          </div>
+
+          <div class="cmd">
+            <div class="sig">agtermctl sidebar projection delete &lt;name&gt; [--window W]</div>
+            <div class="wire">sidebar.projection.delete</div>
+            <p>
+              Forget a projection. Deleting the shown one returns the sidebar to the ordinary tree. An unknown name
+              errors.
             </p>
           </div>
 
@@ -3481,8 +3580,8 @@
             <div class="sig">agtermctl sidebar expand [--window W]</div>
             <div class="wire">sidebar.expand</div>
             <p>
-              Expand every workspace row in a window's sidebar tree. Unlike
-              <code>sidebar</code>/<code class="nowrap">sidebar mode</code>, it honors <code>--window</code>, so a
+              Expand every workspace row in a window's sidebar tree. Unlike <code>sidebar</code>, it honors
+              <code>--window</code>, so a
               script can expand a background window's tree. Idempotent; a graceful no-op under the flat flagged list,
               which has no workspace rows. In either tree layout it applies to all workspaces, including those the view
               omits.
@@ -3493,7 +3592,8 @@
             <div class="sig">agtermctl sidebar collapse [--window W]</div>
             <div class="wire">sidebar.collapse</div>
             <p>
-              Collapse every workspace except the current one, which stays expanded and is scrolled into view. Same
+              Collapse every workspace except the current one, if any, which keeps its saved fold and is shown expanded and
+              scrolled into view when listed. Same
               <code>--window</code> selector and defaults as <code>expand</code>. Idempotent; a graceful no-op under the
               flat flagged list, and in either tree layout it applies to all workspaces, including those the view omits.
             </p>
@@ -3529,7 +3629,8 @@
               the window had. <code>--js</code>, <code>--cwd</code> and the page's bridge work as for
               <code class="nowrap">session overlay open --html</code>, and the same grant checks apply; for the bridge's
               targeting, see <a href="/docs#sidebar-panel">Sidebar panel</a>. <code>--height</code> is the panel's height in points, a
-              positive whole number (default 180), shown at most 40% of the sidebar.
+              positive whole number (default 180); the panel shows less of it where the session list would get under
+              160 points.
               <code>--all-windows</code> opens an independent copy in every window open now and prints how many; it
               cannot be combined with <code>--window</code>. A single open prints <code>ok</code> and returns the page id as
               <code>pageID</code> in <code>--json</code>. The panel never takes keyboard focus, is saved with its window,
@@ -3558,6 +3659,31 @@
               Fold the panel to its header, or show it again without reloading; the page keeps running while folded.
               Idempotent. Answers <code>no sidebar panel</code> when the window has none. Read back from
               <code>sidebarPanel.collapsed</code>.
+            </p>
+          </div>
+
+          <div class="cmd">
+            <div class="sig">agtermctl sidebar panel height N [--window W]</div>
+            <div class="wire">sidebar.panel.height</div>
+            <p>
+              Set the panel's height in points, a positive whole number, without reloading the page; a folded panel
+              stays folded. Dragging the line above the panel's header does the same. The panel shows less of it where
+              the session list would get under 160 points. Answers <code>no sidebar panel</code> when the window has
+              none. Read back from <code>sidebarPanel.height</code>, which reports the height asked for.
+            </p>
+          </div>
+
+          <div class="cmd">
+            <div class="sig">agtermctl sidebar panel attach [--window W]</div>
+            <div class="wire">sidebar.panel.attach</div>
+            <p>
+              The plumbing behind a sidebar panel shown on an iPhone, run by the phone over ssh and not meant to be
+              typed. It hands out one view of the window's panel page: <code>result.companionPage</code> carries the
+              page and a single-use token for <code>page-serve</code>, claimable once within 30 seconds, and
+              <code>result.id</code> is the window. Answers <code>no sidebar panel</code> when the window has none.
+              A page refuses it, and agterm-server refuses it as a command that drives a Mac window. The phone's own
+              <code>sidebar panel reload|close</code> add the hidden <code>--page ID</code> of the panel it shows, and are
+              refused with <code>the window's sidebar panel changed</code> once the window shows another one.
             </p>
           </div>
         </section>
@@ -3654,6 +3780,71 @@
               message each other yet: a Mac send to a server row is rejected <code>unknown pane</code> with detail
               <code>remote session</code>, a server send to a Mac session <code>unknown pane</code>, and a server row as
               <code>--as</code> is refused.
+            </p>
+          </div>
+        </section>
+
+        <!-- INSERT -->
+        <section id="insert">
+          <h2>insert</h2>
+
+          <div class="cmd">
+            <div class="sig">agtermctl insert --window W (--page ID [--submit] | --ask ID) (TEXT | --stdin)</div>
+            <div class="wire">insert, insert.submit</div>
+            <p>
+              Type TEXT, or the text read from stdin, into the focused text field of an HTML page or a question dialog,
+              the way typing does: it replaces the selection and fires the page's <code>beforeinput</code> and
+              <code>input</code> events. <code>--window</code> is required and names a window by id or unique prefix,
+              never <code>active</code>. <code>--page</code> is an <code>htmlOverlays[].id</code> and <code>--ask</code> a
+              session's <code>ask.id</code>, a handed-over question included, or the window's top-level
+              <code>askPending</code>, read from <code>tree --window W --json</code> on the Mac showing them,
+              <code>W</code> from <code>window list</code>. Exactly one of
+              them, and exactly one of non-empty TEXT and <code>--stdin</code>.
+            </p>
+            <p>
+              It types only while the window is the key window and the Ctrl-Tab switcher is closed. For a page: no
+              picker, GUI question, dashboard or zoomed terminal covers the window, the page is loaded and on top of
+              the window's selected session with no question over it, and the page has the keyboard; the focused
+              element is a <code>textarea</code> or a text input with a caret or selection, in the page itself, not read-only or
+              disabled, and no composition is in progress. A one-line input refuses a line break, a
+              <code>maxlength</code> the text would pass is refused rather than cut, and control characters other than
+              newline and tab are refused. For a question: it is the one on top in that window and its own field has
+              the keyboard, within the field's own limits.
+            </p>
+            <p>
+              <code>--submit</code> presses Return in the page's field once it holds the text, as the Return key does: a
+              chat box sends, a form submits, and a plain multi-line field gets a line break. The window, page and focus
+              checks run again right before the key. It is refused with <code>--ask</code>. It is sent as <code>insert.submit</code>, so an
+              agterm without it refuses the command and types nothing.
+            </p>
+            <p>
+              Exits 0 when the field holds the text; 1 when refused with nothing typed (a failed check, a stale id, or a
+              socket failure before the request was sent); 2 when delivery could not be confirmed: focus moved, the
+              check after typing failed, or the reply was lost after the request went out. The field may hold the
+              whole text, so check it before retrying. Never send the text to a terminal instead, on 1 or 2: the target
+              may be stale. 64 on a usage error.
+            </p>
+            <p>
+              With <code>--submit</code>, 0 also means Return was pressed; what the page did with it is not reported. 3
+              means the field holds the text but Return was not pressed, because the window, the page or the focus
+              changed after typing: do not send the text again. On 2 after a lost reply, Return may have been pressed too.
+            </p>
+            <p class="note">
+              An unconfirmed reply is <code>ok: false</code> with <code>result.insert</code> set to
+              <code>unconfirmed</code> and the error <code>insertion unconfirmed: the field may have changed</code>. A
+              reply for exit 3 is <code>ok: false</code> with <code>result.insert</code> set to <code>unsubmitted</code>
+              and the error <code>text inserted, Return not pressed:</code> followed by the check that failed.
+              Refusals name the check: <code>window is not the key window</code>, <code>session switcher is open</code>,
+              <code>command palette is open</code>,
+              <code>page is not on top</code>, <code>ask is not on top</code>, <code>ask is not pending in this
+              window</code>, <code>field does not have focus</code>, <code>no text field is focused</code>,
+              <code>field is read-only</code>, <code>field takes one line</code>, <code>text has control characters
+              the field refuses</code>, <code>text exceeds the field's limit</code>, <code>field is in a frame</code>,
+              <code>composition in progress</code>, <code>the page did not answer</code>, <code>page not loaded</code> and
+              the page's load error. It adds
+              no <code>tree</code> field: the reply is the read-back. It never reaches a terminal; nothing falls back to
+              <code>session type</code>. It runs on the Mac that draws the page or question, a session attached from
+              another Mac included; agterm-server and pages themselves refuse it.
             </p>
           </div>
         </section>
@@ -3761,8 +3952,9 @@
               marked when a <code>map</code> line moved it off its default), <code>commands</code>,
               <code>diagnostics</code> (line and message, not just the count), and <code>menu</code> — the key
               equivalents the menu bar carries, nested submenus included, each with its selector and marked
-              <code>enabled: false</code> when the item is disabled and its chord therefore inert. The action and menu
-              lists can disagree, which is how you tell a keymap problem from a menu one when a binding will not fire.
+              <code>enabled: false</code> when the item is disabled. With a terminal focused, agterm checks
+              the loaded keymap and action availability directly, even if the menu shows a different chord.
+              Use <code>menu</code> to inspect the shortcuts AppKit handles.
               App-global; takes no target or arguments.
             </p>
             <p>
@@ -3977,17 +4169,25 @@
           </div>
 
           <div class="cmd">
-            <div class="sig">agtermctl recent open [ID] [--window W]</div>
+            <div class="sig">agtermctl recent open [ID] [--window W] [--attach-pending]</div>
             <div class="wire">recent.open</div>
             <p>
               Reopen an entry by id or unique prefix, or the newest with no id, as File ▸ Reopen Last Closed Item does.
-              The session comes back under its own id, so a script holding that id can keep using it. It goes to
+              The session comes back under its own id, so a script holding that id can keep using it. In
+              <code>rerun</code> and <code>live</code> modes a new shell runs its pane's
+              <code>session restore</code> pin; a pane without one never replays its captured command. Inside the undo
+              grace the running shell comes back instead. It goes to
               <code>--window</code>, or the frontmost window, unless another window already holds its session or
               workspace. The window is not raised.
               <strong>Returns</strong>
               <code>result.recentOpen</code> with the <code>item</code> it reopened, the <code>window</code> it went to,
               and <code>complete</code>, false when the entry is still in the list afterwards. A Mac answering a remote
               window adds <code>restored</code>, every row the open brought back.
+            </p>
+            <p class="note">
+              In Live sessions mode <code>--attach-pending</code> also starts the shell of a split that comes back hidden,
+              without showing it, so <code>zmx tree</code> lists the session for another Mac. Without it that shell
+              starts when the split is first shown.
             </p>
             <p class="note">
               An unknown or closed <code>--window</code> fails before anything is restored. Without
@@ -4317,8 +4517,9 @@
               with <code>session.overlay.open: the Mac presenting this session cannot show a log page</code>, opens a
               clicked <code>.log</code> as the plain text page, and <code>search</code>, <code>changes</code> and
               <code>wrap</code> answer <code>remote page: … on the Mac that shows it</code>, as <code>files</code> does
-              from any Mac without <code>page.files</code>. On a static JSON Lines page there,
-              <code>session overlay expand</code> runs on a Mac whose hello also lists <code>page.expand</code> and
+              from any Mac without <code>page.files</code>. On a static JSON Lines, CSV or TSV page there,
+              <code>session overlay expand</code> runs on a Mac whose hello also lists <code>page.expand</code>, and
+              <code>page.table</code> for CSV and TSV, and
               reads back in the origin's <code>htmlOverlays[].text.expand</code>; any other Mac answers
               <code>remote page: expand it on the Mac that shows it</code>.
             </p>
@@ -4545,8 +4746,8 @@
             <strong>Attach intent.</strong> <code>--attach-pending</code> on <code>session new</code>,
             <code>duplicate</code>, <code>scratch</code> and <code>restart</code> makes agterm-server hold the program a
             new terminal pane starts, not a plain shell, until a terminal attaches, at most 30 seconds, so a program's
-            startup terminal queries can get answers. A Mac accepts it and ignores it. agterm sends it when it creates
-            or restarts a server pane it will attach; see <a href="/docs#remote-window">Open a remote window</a> for a
+            startup terminal queries can get answers. A Mac accepts it and ignores it there; on <code>recent open</code>
+            it starts hidden splits. agterm sends it when it creates, restarts or reopens a pane it will attach; see <a href="/docs#remote-window">Open a remote window</a> for a
             command created on the server without it.
           </p>
           <p class="note">
@@ -4899,8 +5100,6 @@
               <code class="error">hud detail too long (max 256 characters)</code>
               <code class="error">session.hud.open requires a message</code>
               <code class="error">session.hud.open: --size-percent must be 1...100</code>
-              <code class="error">hud helper is not bundled in this build</code>
-              <code class="error">could not write the hud message</code>
               <code class="error">invalid position: &lt;value&gt;<span> (hud)</span></code>
               <code class="error">invalid spinner: &lt;value&gt;<span> (hud)</span></code>
               <code class="error">invalid flag mode</code>

@@ -34,7 +34,7 @@ paths:
   the free, which is what joins the render thread. The current pin carries the upstream fix, so this is
   defence against building on a libghostty that does not — keep it even though it looks redundant.
 - `ghostty_surface_set_occlusion(false)` stops hidden rendering and releases the Metal swap chain on the
-  current pin. Drive it from `deckOnScreen`, not `deckVisible`: dashboard cells and passive HUDs paint while
+  current pin. Drive it from `deckOnScreen`, not `deckVisible`: dashboard cells paint while
   non-interactive, and `deckVisible`'s quick-terminal `holdsKey` term is focus ownership, not visibility —
   the inset panel leaves panes on screen. A detached quick/scratch/split host is hidden regardless of its
   last deck value, and the ordered-out quick panel clears `deckOnScreen` itself since `orderOut` keeps
@@ -117,7 +117,7 @@ paths:
   primary launches, takes its pacer turn, and a right-pane exit collapses to it (`closeSplitPane` reads `surface`).
 - `dismantleNSView` is a no-op. Every close and pane swap frees through `retireSurface` (scripts/ghostty-patches
   0003); `destroySurface` is the synchronous free. Both run `releaseCallbacksAndFiles` before the free: it reads
-  the overlay exit status, deletes the HUD body file, then nils every store-capturing callback to break the
+  the overlay exit status, then nils every store-capturing callback to break the
   store/session/surface/closure cycle, so none of it waits on a retired surface.
   A retired surface takes no config, binding or IO pushes (the 0003 README says why).
   Quit runs `SurfaceRetirement.drainForQuitOnceWindowless` from the last window's `willClose` and from
@@ -179,6 +179,11 @@ paths:
   while `setDropsEnabled(false)` holds.
   `HtmlOverlayRegistryTests.testAnOffScreenPageLeavesTheDropToTheViewBeneathIt` pins it through the
   container's own lookup.
+- Chrome drawn over a deck view (an ask, a window modal, the search bar, a floating page's strip, a connection notice)
+  is SwiftUI, so the lookup still finds the terminal or page under it. Both refuse the drag themselves through
+  `NSDraggingInfo.isCovered`, by point, since a pane ask leaves the other half of a split or of a session-wide page
+  open. Do not unregister for it: a floating page would hand the drop to the pane behind.
+  A HUD is left out: it passes clicks to the pane, so it passes drops too.
 - File drop uses `insertPasted`/`ghostty_surface_text`, preserving bracketed-paste behavior. It may still
   submit a trailing newline when the program disables mode 2004. Do not reuse `inject`, which intentionally
   translates newline/return into Return for `session.type`. `PasteOffer.urlText` is shared with the clipboard
@@ -220,7 +225,8 @@ paths:
   view holds first responder, because `inputContext` resolves to the shared context and discarding from a
   background pane would abandon whichever view is really composing.
 - Never change the `sessionDetail` ZStack shape for per-session toggles; doing so rehosts `NSSplitView`
-  into the titlebar. Search bar is a `detailPane` top-trailing overlay, above deck, scratch, and overlays.
+  into the titlebar. Search bar is a `detailPane` overlay at the searched pane's top right corner, hidden while a
+  page or program covers that pane (`Session.searchSurfaceCovered`).
   Overlay panel stays in an always-present `sessionDetail` overlay preference layer whose internal
   content changes.
 - The boundary is the arranged subview, not what it contains. Inside one, a constant-shape ZStack may swap

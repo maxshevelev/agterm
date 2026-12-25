@@ -4,7 +4,7 @@ import Foundation
 public enum MatchResult: Equatable, Sendable {
     /// The pending prefix plus this chord exactly matches a bound keybind; the matcher has reset, keeping only
     /// a repeatable sequence's repeat window.
-    case fired(KeybindTarget)
+    case fired(KeybindTarget, viaLeader: Bool)
     /// The pending prefix plus this chord is a strict prefix of a longer bind; the matcher now awaits the
     /// next chord (the leader is armed).
     case armed
@@ -50,7 +50,7 @@ public struct KeybindMatcher: Sendable {
             repeatPrefix = nil
             if let bind = repeatBind(prefix: prefix, tail: chord) {
                 repeatPrefix = prefix
-                return .fired(bind.target)
+                return .fired(bind.target, viaLeader: true)
             }
         }
 
@@ -59,7 +59,7 @@ public struct KeybindMatcher: Sendable {
         for bind in binds where bind.keybind == candidate {
             pending = []
             if candidate.count > 1, repeating.contains(bind.target) { repeatPrefix = Array(candidate.dropLast()) }
-            return .fired(bind.target)
+            return .fired(bind.target, viaLeader: candidate.count > 1)
         }
 
         if binds.contains(where: { isStrictKeybindPrefix(candidate, of: $0.keybind) }) {
@@ -85,7 +85,7 @@ public struct KeybindMatcher: Sendable {
     }
 
     /// Whether `chord` would fire again inside the open repeat window. Lets the app route autorepeat of a held
-    /// tail to `advance` while every other consumed key's autorepeat stays swallowed.
+    /// tail to `advance`.
     public func isRepeatTail(_ chord: Chord) -> Bool {
         repeatPrefix.map { repeatBind(prefix: $0, tail: chord) != nil } ?? false
     }

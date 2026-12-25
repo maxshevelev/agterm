@@ -18,9 +18,10 @@ extension AppStore {
             pane = role
         }
         let overlay = Self.seeded(HtmlOverlay(source: source, navigation: page.navigation, javascript: page.javascript,
-                                              acceptFiles: page.acceptFiles == true, chromeless: page.chromeless, persistent: page.persistent, browse: page.browse,
-                                              replicaOf: origin, textLog: page.textLog, markdownLinks: page.markdownLinks),
-                                  page.textSeed)
+                                              acceptFiles: page.acceptFiles == true, fileDrops: page.fileDrops == true, chromeless: page.chromeless,
+                                              persistent: page.persistent, browse: page.browse,
+                                              esc: page.esc.flatMap(PageEscape.init), replicaOf: origin, textLog: page.textLog, markdownLinks: page.markdownLinks),
+                                  page.textSeed, markdown: Self.searchesMarkdown)
         if let failure = openHtmlOverlay(id, pane: pane, overlay: overlay, sizePercent: page.sizePercent, points: page.points,
                                          backgroundColor: page.backgroundColor) {
             return failure.message(pane: pane)
@@ -29,9 +30,17 @@ extension AppStore {
         return nil
     }
 
-    // a page offered again opens with the following, query, wrap and expand it had; a step is never replayed
-    public static func seeded(_ overlay: HtmlOverlay, _ seed: PresentationTextState?) -> HtmlOverlay {
-        guard let seed, overlay.source.kind == .text else { return overlay }
+    // a page offered again opens with the following, query, wrap and expand it had; a step is never replayed. A markdown
+    // page takes its query only where `markdown` says this viewer searches it.
+    public static func seeded(_ overlay: HtmlOverlay, _ seed: PresentationTextState?, markdown: Bool = false) -> HtmlOverlay {
+        guard let seed else { return overlay }
+        if markdown, overlay.source.kind == .markdown {
+            var page = overlay
+            page.searchRevision = seed.revision
+            page.textSearch = seed.query.flatMap { $0.isEmpty ? nil : TextSearch(query: $0) }
+            return page
+        }
+        guard overlay.source.kind == .text else { return overlay }
         var page = overlay
         if let following = seed.following, page.logState != nil { page.logState?.following = following }
         page.searchRevision = seed.revision
@@ -199,10 +208,17 @@ extension AppStore {
                                      canGoBack: page.current?.canGoBack ?? false,
                                      canGoForward: page.current?.canGoForward ?? false,
                                      hidden: slot.session.overlayHidden(slot.pane),
-                                     appliedSeq: appliedSeq, text: Self.textState(page))
+                                     appliedSeq: appliedSeq, text: Self.textState(page, markdown: Self.searchesMarkdown))
     }
 
-    public static func textState(_ page: HtmlOverlay) -> PresentationTextState? {
+    /// textState is what a page's viewer reports of its text state; a markdown page has one only where `markdown` says
+    /// this viewer searches it and lists its headings.
+    public static func textState(_ page: HtmlOverlay, markdown: Bool = false) -> PresentationTextState? {
+        if markdown, page.source.kind == .markdown {
+            return PresentationTextState(following: nil, log: nil, query: page.textSearch?.query, revision: page.searchRevision,
+                                         matches: page.textSearch?.matches, current: page.textSearch?.current, wrap: false,
+                                         changes: nil, files: page.textFiles, expand: nil)
+        }
         guard page.source.kind == .text else { return nil }
         return PresentationTextState(following: page.logState?.following, log: page.logState?.report,
                                      query: page.textSearch?.query, revision: page.searchRevision,
@@ -211,8 +227,8 @@ extension AppStore {
                                      expand: page.textExpand ? true : nil)
     }
 
-    /// closeReplicaPages takes down every page `session` shows for its origin: with the stream gone the origin
-    /// has ended them, and nothing could reach it from them.
+    /// closeReplicaPages takes down every page `session` shows for its origin: with the stream gone nothing
+    /// could reach the origin from them.
     func closeReplicaPages(of session: Session) {
         for slot in session.replicaPages {
             // a page companion's own page is the row: its close released it, and closing it again closes the row again

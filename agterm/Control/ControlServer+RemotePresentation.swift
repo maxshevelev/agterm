@@ -33,7 +33,7 @@ extension ControlServer {
                                               firstFrameAfter: transport == nil ? Self.sshLoginWait : nil)
         remoteClients[id] = client
         renewOpenerConnection(id)
-        // a row back from Undo keeps the flag its old stream set; a new stream follows nothing before its snapshot
+        // a new stream follows nothing before its snapshot
         library.store(forSession: id)?.setFollowsCompanions(false, forSession: id)
         library.store(forSession: id)?.onOriginFrame = { [weak self] session, body in
             MainActor.assumeIsolated { self?.sendToOrigin(body, forSession: session) ?? false }
@@ -231,6 +231,7 @@ extension ControlServer {
             },
             acked: { [weak self] in self?.resolveRemoteEnd(id) },
             renamed: { [weak self] name in self?.library.store(forSession: id)?.applyAcceptedRename(name, forSession: id) },
+            statusSince: { [weak self] stamp in self?.library.store(forSession: id)?.applyRemoteStatusSince(stamp, forSession: id) },
             warn: { reason in
                 remoteLogger.warning("presentation stream for \(id, privacy: .public): \(reason, privacy: .public)")
             })
@@ -324,7 +325,7 @@ extension ControlServer {
                            backgroundColor: hud.spec.backgroundColor, textColor: hud.spec.textColor,
                            sizePercent: hud.spec.sizePercent, position: hud.spec.position,
                            hideAfter: hud.remaining, markdown: hud.spec.markdown, fontSize: hud.spec.fontSize,
-                           sticky: hud.spec.sticky, frame: hud.spec.frame)
+                           sticky: hud.spec.sticky, frame: hud.spec.frame, alignLeading: hud.spec.alignLeading)
         // resolved the same way for an open and an update: `hud.update` accepts a pane the deck does not
         // lay out, which would move a panel already shown session-wide onto a hidden pane and unmount it
         let pane = store.localPane(hud.pane, in: session).flatMap { session.rendersPane($0) ? $0 : nil }

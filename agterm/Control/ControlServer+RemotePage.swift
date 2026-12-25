@@ -35,6 +35,8 @@ extension ControlServer {
             return "a localhost name needs a forward"
         }
         var page = page
+        // a loopback address that came without a forward names this Mac's own server
+        page.fileDrops = nil
         var argv: [String]?
         let pool = page.source.usesChannel ? catalogPool(forSession: id) : nil
         let poolUser = pool.map { _ in "page:\(page.token)" }
@@ -129,8 +131,8 @@ extension ControlServer {
         return nil
     }
 
-    /// replicaPageReleased tells the origin a page shown here left its slot, whatever closed it, and stops its
-    /// channel. Runs once per page, from the model's release signal.
+    /// replicaPageReleased stops the channel of a page that left its slot here, and tells the origin while the
+    /// row's stream is up. Runs once per page, from the model's release signal.
     func replicaPageReleased(_ local: UUID) {
         guard let record = replicaPages.removeValue(forKey: local) else { return }
         record.forward?.stop()

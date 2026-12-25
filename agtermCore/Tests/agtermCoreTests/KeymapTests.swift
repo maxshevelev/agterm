@@ -20,6 +20,18 @@ command "Second" ctrl+shift+g echo two
 """
 
 struct KeymapTests {
+    @Test(arguments: ["ctrl+1", "ctrl+2", "ctrl+1>x", "ctrl+a>ctrl+2"])
+    func paneShortcutsAreReservedInMapsAndCommands(_ binding: String) {
+        let (map, mapErrors) = parseKeymap("map \(binding) toggle_sidebar")
+        #expect(mapErrors.first?.message.contains("reserved shortcut") == true)
+        #expect(map.equivalent(for: .toggleSidebar) == Action.toggleSidebar.defaultChord)
+        #expect(map.sequences(for: .toggleSidebar).isEmpty)
+
+        let (commands, commandErrors) = parseKeymap("command \"Probe\" \(binding) echo ok")
+        #expect(commandErrors.first?.message.contains("reserved shortcut") == true)
+        #expect(commands.commands.first?.shortcut == "")
+    }
+
     @Test(arguments: ["x", "left", "space"])
     func ordinaryBareFirstChordsStillRejected(_ key: String) {
         let (commands, commandDiagnostics) = parseKeymap("command \"Run\" \(key)>x echo hello")
@@ -94,8 +106,8 @@ struct KeymapTests {
 
         for result in [forward, reversed] {
             #expect(result.keymap.builtinOverrides.isEmpty)
-            #expect(result.keymap.equivalent(for: .toggleSplit) == BuiltinAction.toggleSplit.defaultChord)
-            #expect(result.keymap.equivalent(for: .newSession) == BuiltinAction.newSession.defaultChord)
+            #expect(result.keymap.equivalent(for: .toggleSplit) == Action.toggleSplit.defaultChord)
+            #expect(result.keymap.equivalent(for: .newSession) == Action.newSession.defaultChord)
             #expect(result.keymap.commands.map(\.shortcut) == [""])
             #expect(result.diagnostics.count == 3)
             #expect(result.diagnostics.last == KeymapDiagnostic(
@@ -115,11 +127,11 @@ struct KeymapTests {
         """
         let (keymap, diagnostics) = parseKeymap(text)
         #expect(keymap.builtinOverrides.isEmpty)
-        #expect(keymap.equivalent(for: .toggleSplit) == BuiltinAction.toggleSplit.defaultChord)
-        #expect(keymap.equivalent(for: .newSession) == BuiltinAction.newSession.defaultChord)
-        #expect(keymap.equivalent(for: .openDirectory) == BuiltinAction.openDirectory.defaultChord)
+        #expect(keymap.equivalent(for: .toggleSplit) == Action.toggleSplit.defaultChord)
+        #expect(keymap.equivalent(for: .newSession) == Action.newSession.defaultChord)
+        #expect(keymap.equivalent(for: .openDirectory) == Action.openDirectory.defaultChord)
         // the final state is collision-free: no two distinct actions resolve to the same chord.
-        let chords = BuiltinAction.allCases.compactMap { keymap.equivalent(for: $0) }
+        let chords = Action.bindable.compactMap { keymap.equivalent(for: $0) }
         #expect(chords.count == Set(chords).count)
         #expect(diagnostics.count == 2)
         #expect(diagnostics[0].line == 1)
@@ -153,7 +165,7 @@ struct KeymapTests {
     /// Every binding the keymap ended up with, in an order derived from the model rather than from the file, so
     /// two spellings of the same set compare equal.
     private func bindingSummary(_ keymap: Keymap) -> [String] {
-        let builtins = BuiltinAction.allCases.compactMap { action -> String? in
+        let builtins = Action.bindable.compactMap { action -> String? in
             let binds = (keymap.equivalent(for: action).map { [$0.displayString] } ?? [])
                 + keymap.sequences(for: action).map(\.displayString)
             return binds.isEmpty ? nil : "\(action.rawValue)=\(binds.joined(separator: "|"))"
@@ -187,11 +199,16 @@ struct KeymapTests {
         ])
     }
 
-    @Test func existingCmdBracketCustomCommandsAreNotBrokenBySessionHistoryDefaults() {
-        let (keymap, diagnostics) = parseKeymap("command \"Prev\" cmd+[ echo prev\ncommand \"Next\" cmd+] echo next")
+    @Test func existingCustomCommandsAreNotBrokenByLaterDefaults() {
+        let (keymap, diagnostics) = parseKeymap("""
+            command "Prev" cmd+[ echo prev
+            command "Next" cmd+] echo next
+            command "Rerun" cmd+r>t make test
+            """)
         #expect(diagnostics.isEmpty)
-        #expect(keymap.commands.map(\.shortcut) == ["cmd+[", "cmd+]"])
+        #expect(keymap.commands.map(\.shortcut) == ["cmd+[", "cmd+]", "cmd+r>t"])
         #expect(keymap.equivalent(for: .sessionBack) == nil)
         #expect(keymap.equivalent(for: .sessionForward) == nil)
+        #expect(keymap.equivalent(for: .reloadPage) == nil)
     }
 }

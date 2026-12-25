@@ -203,12 +203,13 @@ struct WindowAccessor: NSViewRepresentable {
                         store.save()
                     }
                     for session in store.workspaces.flatMap(\.sessions) {
+                        store.stopRemoteStream(of: session)
                         session.surface?.teardown()
                         session.splitSurface?.teardown()
                         session.teardownOverlaySlot()
                         session.teardownPaneOverlays()
                         session.scratchSurface?.teardown()
-                        session.discardHudBody() // an unrealized HUD has no teardown to delete its body file
+                        session.discardHudBody()
                         session.discardInfo()
                     }
                     if library.isTerminating { SurfaceRetirement.shared.drainForQuitOnceWindowless() }

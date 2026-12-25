@@ -241,6 +241,10 @@ public final class Session: Identifiable {
     /// which seeds from `effectiveCwd`.
     @ObservationIgnored public var initialSplitCwd: String?
 
+    /// hiddenSplitToStart is the hidden split whose shell the deck starts without showing it: another Mac attaches only
+    /// a session whose every pane runs. A split replaced since then no longer matches it.
+    public var hiddenSplitToStart: UUID?
+
     /// Terminal font size in points, nil for the ghostty config default. Set on the surface at creation, written back on cmd +/-, persisted.
     @ObservationIgnored public var fontSize: Double?
 
@@ -295,11 +299,11 @@ public final class Session: Identifiable {
     /// The split (right) pane's persisted restore-command override, the split analogue of `restoreCommand`.
     @ObservationIgnored public var splitRestoreCommand: String?
 
-    /// The main pane's TRANSIENT override for THIS launch, copied from `restoreCommand` by an app-bootstrap
-    /// restore, consumed by `takePendingRestoreOverride(pane:)`, never persisted. A session that was not
-    /// bootstrap-restored (fresh, Recent Closed, duplicated, rebuilt after a mid-process window reload) starts
-    /// nil, so nothing fires. The ONLY restore-override state a surface factory may read: it freezes what was
-    /// eligible at process start, so a command written over the socket during this run never executes in it.
+    /// The main pane's TRANSIENT override for its next spawn, copied from `restoreCommand` when the
+    /// session is rebuilt from its snapshot (a launch, or a reopened session, workspace or window), consumed by
+    /// `takePendingRestoreOverride(pane:)`, never persisted. A fresh or duplicated session starts nil. The
+    /// ONLY restore-override state a surface factory may read: no command written over the socket enters it,
+    /// so none executes in the session it was written to; a write only leaves `""` for a pane not started yet.
     @ObservationIgnored public var pendingRestoreCommand: String?
     /// The split analogue of `pendingRestoreCommand`, seeded for a shown or hidden restored split; a hidden
     /// split keeps it until its pane is shown.
@@ -371,7 +375,7 @@ public final class Session: Identifiable {
     /// which falls back to `hudHeightPercent`. Cleared with the rest of the HUD state, never persisted.
     public var hudHeightPoints: Double?
 
-    /// hudFontSize is the point size the live HUD's surface was created at: the caller's `HudSpec.fontSize`
+    /// hudFontSize is the point size the HUD was opened at: the caller's `HudSpec.fontSize`
     /// or the session's size at open. Measuring reads it, so a session zoom after open cannot change the
     /// cell a HUD is sized with. Cleared with the rest of the HUD state, never persisted.
     @ObservationIgnored public var hudFontSize: Double?
@@ -492,19 +496,8 @@ public final class Session: Identifiable {
         return nil
     }
 
-    /// Path to the rendered-message file the HUD helper re-reads each tick (`AGTERM_HUD_FILE`); `discardHudBody`
-    /// deletes it. Per SESSION, so an update rewrites the path the running helper already opened.
-    /// `@ObservationIgnored`: the surface factory, the HUD commands and `overlay close` read it, and none of
-    /// them is a view that must re-render when it changes.
-    @ObservationIgnored public var hudFile: String?
-
-    /// Drops the HUD: deletes the body file and clears the state describing it. The single owner of that
-    /// deletion, so it happens wherever a HUD is discarded — `closeOverlay` and every teardown that discards
-    /// the whole session — and not only where a realized surface tears itself down. The file carries the
-    /// panel's TEXT under a world-readable `/tmp` path, so a HUD closed before its surface existed must not
-    /// leave it there. Deleting it also stops a helper still running against it.
+    /// Release the panel and cancel its timer and any outstanding presentation.
     public func discardHudBody() {
-        if let hudFile { try? FileManager.default.removeItem(atPath: hudFile) }
         let cancelTimer = onHudDiscarded
         let withdraw = onHudWithdrawn
         onHudDiscarded = nil
@@ -512,7 +505,6 @@ public final class Session: Identifiable {
         onHudGeometryChange = nil
         hudSpec = nil
         hudPaneIdentity = nil
-        hudFile = nil
         hudHeightPercent = nil
         hudHeightPoints = nil
         hudFontSize = nil
@@ -530,8 +522,8 @@ public final class Session: Identifiable {
     /// remoteConnectionRevision changes with the connection, so an observer of `remoteConnection` is told.
     var remoteConnectionRevision = 0
 
-    /// Tells attached viewers the panel is gone. Set when the HUD is published, so a panel whose body was
-    /// never written, and so never published, withdraws nothing.
+    /// onHudWithdrawn tells attached viewers the panel is gone. It is set when the HUD is published, so a panel
+    /// never published withdraws nothing.
     @ObservationIgnored var onHudWithdrawn: (() -> Void)?
 
     /// When the app hides the published panel, nil for a persistent one.
@@ -549,7 +541,7 @@ public final class Session: Identifiable {
     /// that drops a HUD already routes through that one method, which is why the hook hangs there.
     public var onHudDiscarded: (() -> Void)?
 
-    /// onHudGeometryChange tells the app the bounds the live HUD is laid out in, or its surface's grid,
+    /// onHudGeometryChange tells the app the bounds the live HUD is laid out in
     /// changed, so it can measure the panel again; `discardHudBody` clears it with the rest of the HUD state.
     @ObservationIgnored public var onHudGeometryChange: (() -> Void)?
 
@@ -755,10 +747,10 @@ public final class Session: Identifiable {
     }
 
     /// Takes the pane's PENDING restore-command override, clearing it so a second surface for the same pane
-    /// this launch gets a plain shell: `makeSplitSurface` runs again on a fresh ⌘D after a split shell exits,
+    /// this launch or reopen gets a plain shell: `makeSplitSurface` runs again on a fresh ⌘D after a split shell exits,
     /// and a leftover payload would fire twice mid-session. The PERSISTED `restoreCommand`/`splitRestoreCommand`
-    /// are untouched — sticky, they must fire again after the next restart. `.scratch` returns nil, never
-    /// restored.
+    /// are untouched — sticky, they must fire again after the next restart or reopen.
+    /// `.scratch` returns nil, never restored.
     public func takePendingRestoreOverride(pane: StatusPane) -> String? {
         switch pane {
         case .left:
@@ -772,6 +764,12 @@ public final class Session: Identifiable {
         case .scratch:
             return nil
         }
+    }
+
+    /// Arms each pane's persisted `session.restore` pin for the surface its next spawn creates.
+    func armRestorePins() {
+        pendingRestoreCommand = restoreCommand
+        pendingSplitRestoreCommand = splitRestoreCommand
     }
 
     /// Takes the pane's transient captured foreground command, clearing it so it fires once. Same
@@ -809,13 +807,13 @@ public final class Session: Identifiable {
         clearPendingForegroundCommands()
     }
 
-    /// Drops every unconsumed bootstrap payload — both override pins and both captured commands — leaving
-    /// the persisted fields alone. Called where a live `Session` leaves the tree but may return as the SAME
-    /// object (the soft-close grace window): a payload armed at bootstrap would otherwise survive the round
-    /// trip and fire when its surface is rebuilt.
+    /// Drops every unconsumed payload — both override pins, armed by a launch or a reopen, and
+    /// both captured commands — leaving the persisted fields alone. Called where a live `Session` leaves the tree
+    /// but may return as the SAME object (the soft-close grace window), so no armed line fires after the round trip.
+    /// A pending `""` stays, or the pane would run its creation command.
     public func clearPendingRestoreOverrides() {
-        pendingRestoreCommand = nil
-        pendingSplitRestoreCommand = nil
+        if pendingRestoreCommand?.isEmpty == false { pendingRestoreCommand = nil }
+        if pendingSplitRestoreCommand?.isEmpty == false { pendingSplitRestoreCommand = nil }
         clearPendingForegroundCommands()
     }
 

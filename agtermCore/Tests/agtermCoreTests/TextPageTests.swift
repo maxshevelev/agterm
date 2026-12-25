@@ -52,4 +52,25 @@ struct TextPageTests {
         #expect(TextPage.validate(Data([0xEF, 0xBB, 0xBF, 0x61])) == "a")
         #expect(TextPage.validate(Data([0xEF, 0xBB, 0xBF, 0xCC, 0x81])) == "\u{0301}")
     }
+
+    @Test func aPatchCutShortKeepsEveryChangeInsideItsRows() {
+        let patch = """
+            --- a/x.swift
+            +++ b/x.swift
+            @@ -1,3 +1,3 @@
+             let a = 1
+
+            -let b = 2
+            +let b = 3
+            \\ No newline at end of file
+            @@ -9,3 +9,9 @@
+            -old
+            """
+        let layout = TextPage.diffLayout(patch, languages: TextPage.diffLanguages(in: patch))
+
+        #expect(layout?.changes == [5...6, 9...9])
+        #expect(layout?.bands.map(\.rows) == [5...5, 6...6, 9...9])
+        #expect(layout?.sides == [DiffLayout.Side(language: "swift", old: [3, 4, 5], new: [3, 4, 6]),
+                                  DiffLayout.Side(language: "swift", old: [9], new: [])])
+    }
 }

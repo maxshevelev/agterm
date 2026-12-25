@@ -250,6 +250,68 @@ final class GhosttySurfaceViewInputTests: XCTestCase {
         XCTAssertFalse(terminal.askBlocksFocus)
     }
 
+    // a cover shown or a scratch hidden under an open palette moved the keys off its field
+    func testSurfaceFocusLeavesAnOpenPaletteItsKeys() throws {
+        let fixture = try SessionAskTestFixture()
+        defer { fixture.close() }
+        let palette = PaletteController()
+        fixture.actions.palette = palette
+        GhosttySurfaceView.actions = fixture.actions
+        defer { GhosttySurfaceView.actions = nil }
+        let field = NSTextField(frame: CGRect(x: 0, y: 0, width: 200, height: 24))
+        fixture.window.contentView?.addSubview(field)
+        palette.open(.actions)
+        fixture.window.makeFirstResponder(field)
+        let terminal = GhosttySurfaceView(workingDirectory: NSTemporaryDirectory(), command: "/bin/cat", autoFocus: true)
+        defer { terminal.teardown() }
+        terminal.focusSession = fixture.session
+        terminal.frame = CGRect(x: 300, y: 0, width: 300, height: 300)
+        fixture.window.contentView?.addSubview(terminal)
+        XCTAssertNotNil(terminal.surface)
+        XCTAssertTrue(fixture.window.firstResponder is NSText)
+        terminal.focusAfterReparent()
+        XCTAssertTrue(fixture.window.firstResponder is NSText)
+        palette.close()
+        terminal.focusAfterReparent()
+        XCTAssertTrue(fixture.window.firstResponder === terminal)
+    }
+
+    // a split exiting in a background session took the keys from the selected one
+    func testPaneExitInAnUnselectedSessionLeavesTheKeys() throws {
+        let fixture = try SessionAskTestFixture()
+        defer { fixture.close() }
+        GhosttySurfaceView.actions = fixture.actions
+        defer { GhosttySurfaceView.actions = nil }
+        let primary = GhosttySurfaceView(workingDirectory: NSTemporaryDirectory(), command: "/bin/cat")
+        defer { primary.teardown() }
+        primary.focusSession = fixture.session
+        primary.frame = CGRect(x: 300, y: 0, width: 300, height: 300)
+        fixture.window.contentView?.addSubview(primary)
+        XCTAssertNotNil(primary.surface)
+        let split = GhosttySurfaceView(workingDirectory: NSTemporaryDirectory())
+        split.isSplitPane = true
+        fixture.session.surface = primary
+        fixture.session.splitSurface = split
+        let workspaceID = try XCTUnwrap(fixture.store.workspaces.first?.id)
+        let other = try XCTUnwrap(fixture.store.addSession(toWorkspace: workspaceID, cwd: NSTemporaryDirectory()))
+        XCTAssertEqual(fixture.store.selectedSessionID, other.id)
+        let selected = GhosttySurfaceView(workingDirectory: NSTemporaryDirectory(), command: "/bin/cat")
+        defer { selected.teardown() }
+        selected.focusSession = other
+        other.surface = selected
+        selected.frame = CGRect(x: 300, y: 0, width: 300, height: 300)
+        fixture.window.contentView?.addSubview(selected)
+        XCTAssertNotNil(selected.surface)
+        let field = NSTextField(frame: CGRect(x: 0, y: 0, width: 200, height: 24))
+        fixture.window.contentView?.addSubview(field)
+        fixture.window.makeFirstResponder(field)
+        agtermApp.handlePaneExit(split, store: fixture.store, sessionID: fixture.session.id, library: fixture.library)
+        XCTAssertNil(fixture.session.splitSurface)
+        XCTAssertTrue(fixture.window.firstResponder is NSText)
+        primary.focusAfterReparent()
+        XCTAssertTrue(fixture.window.firstResponder is NSText)
+    }
+
     private var surface: GhosttySurfaceView!
 
     override func setUp() async throws {
@@ -347,13 +409,6 @@ private final class LinkClickFixture {
             surface.mouseDragged(with: mouseEvent(.leftMouseDragged, at: point, flags: flags))
         }
         surface.mouseUp(with: mouseEvent(.leftMouseUp, at: end, flags: flags))
-    }
-
-    func passiveClick(flags: NSEvent.ModifierFlags) {
-        let point = surface.convert(link, to: nil)
-        surface.passivePointer(at: point, with: mouseEvent(.mouseMoved, at: link, flags: flags))
-        surface.passiveClick(GHOSTTY_MOUSE_PRESS, with: mouseEvent(.leftMouseDown, at: link, flags: flags))
-        surface.passiveClick(GHOSTTY_MOUSE_RELEASE, with: mouseEvent(.leftMouseUp, at: link, flags: flags))
     }
 
     func flagsChanged(keyCode: UInt16, flags: NSEvent.ModifierFlags) {

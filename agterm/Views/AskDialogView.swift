@@ -67,9 +67,10 @@ struct SessionAskInput {
         return ownsInput(in: window, pane: pane)
     }
 
-    /// Whether a text editor other than this dialog's own holds the keyboard.
+    /// Whether a text editor other than this dialog's own holds the keyboard. A page's own text views, a native
+    /// page's read-only body included, are the page the ask covers.
     private func editsElsewhere(_ responder: NSResponder?) -> Bool {
-        guard responder is NSText else { return false }
+        guard responder is NSText, !AppActions.htmlPageOwnsKeys(responder: responder, session: nil) else { return false }
         return AskKeyCatcher.KeyCatcherView.sessionCatchers.object(forKey: session.id as NSUUID)?.holds(responder) != true
     }
 
@@ -184,7 +185,7 @@ struct AskDialogView: View {
     @State private var navigation: AskNavigation
     @State private var focusRevision = 0
     @State private var buttonFrames: [CGRect] = []
-    @State private var editorBox = AskEditorBox()
+    @State private var editorBox: AskEditorBox
     @State private var openingRow: String?
 
     init(ask: PendingAsk, anchorFrame: CGRect, font: NSFont, foreground: Color, background: Color,
@@ -205,6 +206,7 @@ struct AskDialogView: View {
         self.onAnswer = onAnswer
         self.onDismiss = onDismiss
         _navigation = State(initialValue: AskNavigation(buttons: ask.buttons, defaultID: ask.defaultID, destructiveID: ask.destructiveID))
+        _editorBox = State(initialValue: AskEditorBox(askID: ask.id))
     }
 
     private var currentDraft: AskDraft { draft ?? AskDraft(form: ask.form) }
