@@ -61,6 +61,24 @@ struct AppStoreRemoteLayoutTests {
         #expect(store.applyRemoteLayout(removal, forSession: session.id, attach: lines) == [primary])
     }
 
+    // regression: only a mounted pane realizes, so a split its origin restarted while hidden could never be shown again
+    @Test func aHiddenSplitReattachedUnrealizedShowsWithItsOrigin() throws {
+        let (store, session) = try attached()
+        func layout(shown: Bool) -> PresentationLayout {
+            PresentationLayout(panes: [originA, originB], primary: originA, axis: "vertical", shown: shown)
+        }
+        _ = store.applyRemoteLayout(layout(shown: false), forSession: session.id, attach: lines)
+        #expect(!session.isSplit)
+        let reattached = SpySurface()
+        reattached.isRealized = false
+        session.splitSurface = reattached
+
+        _ = store.applyRemoteLayout(layout(shown: true), forSession: session.id, attach: lines)
+
+        #expect(session.isSplit)
+        #expect(session.splitSurface === reattached)
+    }
+
     @Test func aClosedReplicaIsNeverRecreated() throws {
         let (store, session) = try attached()
         store.closeSplit(session.id)

@@ -39,12 +39,11 @@ extension AppStore {
             if layout.primary == splitOrigin {
                 guard swapPanes(id, allowingUnrealized: !realized) == nil else { return [] }
             }
-            if realized {
-                if let axis = layout.axis.flatMap(SplitAxis.init(rawValue:)) {
-                    session.splitAxis = axis
-                }
-                setSplitVisibility(id, shown: layout.shown)
+            // unrealized too: only a shown pane mounts, and only a mounted one realizes
+            if let axis = layout.axis.flatMap(SplitAxis.init(rawValue:)) {
+                session.splitAxis = axis
             }
+            setSplitVisibility(id, shown: layout.shown)
         }
         return [session.splitPaneIdentity, session.paneIdentity].compactMap { $0 }.filter {
             canCloseRemovedRemotePane($0, forSession: id)
