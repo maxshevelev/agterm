@@ -96,6 +96,49 @@ struct AppStoreRemoteLayoutTests {
         }
     }
 
+    @Test(arguments: [false, true]) func aPaneClosedHereComesBackOnlyForARequestTheOriginCarriedOut(primary: Bool) throws {
+        let (store, session) = try attached()
+        store.setRemoteConnection(.connected, forSession: session.id)
+        let layout = PresentationLayout(panes: [originA, originB], primary: originA, axis: "vertical", shown: true)
+        store.applyRemoteLayout(layout, forSession: session.id, attach: lines)
+        let closed = primary ? originA : originB
+        if primary { _ = store.closePrimaryPane(session.id) } else { store.closeSplit(session.id) }
+        let kept = session.paneIdentity
+
+        store.expectSplit(forSession: session.id)
+        store.applyRemoteLayout(layout, forSession: session.id, attach: lines)
+        store.dropExpectedSplit(forSession: session.id)
+        store.applyRemoteLayout(layout, forSession: session.id, attach: lines)
+        #expect(!session.hasSplit, "a refused request brought it back")
+
+        var hidden = layout
+        hidden.shown = false
+        store.expectSplit(forSession: session.id)
+        store.applyRemoteLayout(hidden, forSession: session.id, attach: lines)
+        #expect(store.grantExpectedSplit(forSession: session.id) == nil)
+        store.applyRemoteLayout(layout, forSession: session.id, attach: lines, now: Date().addingTimeInterval(60))
+        #expect(!session.hasSplit, "an old request brought it back")
+        store.applyRemoteStatus(PresentationStatus(status: .blocked, blink: false, color: nil, shape: nil, pane: .identity(closed), changedAt: nil),
+                                forSession: session.id)
+        #expect(session.remotePresentation?.statusOwnerUnknown == true)
+
+        store.expectSplit(forSession: session.id)
+        let again = try #require(store.grantExpectedSplit(forSession: session.id))
+        store.applyRemoteLayout(again, forSession: session.id, attach: lines)
+
+        let returned = try #require(primary ? session.paneIdentity : session.splitPaneIdentity)
+        #expect(session.isSplit)
+        #expect((primary ? session.splitPaneIdentity : session.paneIdentity) == kept)
+        #expect(session.splitFocused == !primary)
+        #expect(lines.panes.map(\.daemon) == [ZmxSupport.daemonName(for: closed)])
+        #expect(lines.paneClaims == [true])
+        let binding = try #require(session.remotePresentation?.binding)
+        #expect(binding.localPane(forRemote: closed) == returned)
+        #expect(binding.daemonsByPane.count == 2)
+        #expect(session.remotePresentation?.statusOwnerUnknown == false)
+        #expect(session.agentIndicator.statusPane == (primary ? .left : .right))
+    }
+
     @Test func aClosedReplicaIsNeverRecreated() throws {
         let (store, session) = try attached()
         store.closeSplit(session.id)

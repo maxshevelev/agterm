@@ -83,6 +83,7 @@ extension AppStore {
         // the origin's word replaces any local pane activity, which a later local clear would otherwise bring back
         session.paneActivity.removeAll()
         session.remotePresentation?.activePanes = status.map(\.activePanes) ?? []
+        session.remotePresentation?.status = status
         // the setter stamps this Mac's clock; the origin's is what orders rows after a reconnect
         if let stamp = status?.changedAt { session.statusChangedAt = Date(timeIntervalSince1970: stamp) }
         session.remotePresentation?.statusBridged = indicator.status != .idle
@@ -116,6 +117,8 @@ extension AppStore {
         if connection == .connected { armRemoteSeen(forSession: id) }
         guard state.connection == .connected, connection != .connected else { return }
         session.remotePresentation?.splitRequests = 0
+        session.remotePresentation?.splitGrantedUntil = nil
+        session.remotePresentation?.status = nil
         // the glyph goes with the stream, but the wait it showed goes on; the reconnect snapshot decides
         snoozeEpisodeKept = true
         withdrawRemoteReplicas(of: session)

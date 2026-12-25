@@ -229,7 +229,8 @@ extension AppActions {
     /// focusRequestedSplit focuses a split asked for from another Mac. It arrives a round trip after the request, so a
     /// text field opened since, such as Find, keeps the keyboard.
     func focusRequestedSplit(_ session: Session) {
-        let window = (session.surface as? GhosttySurfaceView)?.window
+        // a split arriving as the primary leaves the pane on screen in the split slot
+        let window = ((session.surface ?? session.splitSurface) as? GhosttySurfaceView)?.window
         guard !KeyboardMonitor.editsText(window?.firstResponder) else { return }
         focusSplitPane(session, wantSplit: session.splitFocused)
     }

@@ -142,7 +142,17 @@ extension ControlServer {
         case .sessionDuplicate:
             return .success((.duplicate(after: session, cwd: row.focusedCwd), .attachAfter))
         case .sessionSplit:
-            return .success((.split(session: session, mode: args?.mode ?? "toggle", axis: args?.axis), .none))
+            let mode = args?.mode ?? "toggle"
+            guard mode != "off", library.store(forSession: row.id)?.missesOriginPane(forSession: row.id) == true else {
+                return .success((.split(session: session, mode: mode, axis: args?.axis), .none))
+            }
+            // the pane comes back through the stream, so without one the origin would answer and nothing would show
+            switch row.remotePresentation?.connection {
+            case .connecting, .failed: return .failure(AttachedRefusal(message: "the session on \(origin.host) is not connected; its split did not come back"))
+            default: break
+            }
+            // the origin would toggle its own split, hiding the one that is only missing here
+            return .success((.split(session: session, mode: "on", axis: args?.axis), .none))
         case .sessionSplitClose:
             return .success((.closeSplit(session: session), .none))
         case .sessionScratch:
@@ -264,12 +274,24 @@ extension ControlServer {
                 if expected { library.store(forSession: row)?.dropExpectedSplit(forSession: row) }
                 return Self.failure(outcome)
             }
+            if expected, let store = library.store(forSession: row), let layout = store.grantExpectedSplit(forSession: row) {
+                applyOriginLayout(layout, to: row, in: store)
+            }
             let response = await follow(then, reply: reply, origin: origin, row: row, recordsHistory: recordsHistory)
             if reply.ok, let pane = response.result?.restart.flatMap({ UUID(uuidString: $0.paneID) }) {
                 leadRestartedPane(pane, session: row)
             }
             return response
         }
+    }
+
+    /// applyOriginLayout applies `layout` to `row` and focuses the split it brought, if this Mac asked for it.
+    func applyOriginLayout(_ layout: PresentationLayout, to row: UUID, in store: AppStore) {
+        let requested = store.session(withID: row)?.remotePresentation?.splitRequested == true
+        agtermApp.applyRemoteLayout(layout, store: store, sessionID: row, library: library, attach: self)
+        guard requested, let session = store.session(withID: row), session.isSplit,
+              session.remotePresentation?.splitRequested == false else { return }
+        actions.focusRequestedSplit(session)
     }
 
     private func runOnOrigin(_ forward: AttachedForward, origin: AttachedOrigin, attaches: Bool) async -> AttachedOutcome {
