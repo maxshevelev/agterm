@@ -5,8 +5,6 @@ import Foundation
 @MainActor
 public protocol RemoteAttachLines: AnyObject {
     func paneAttach(_ origin: RemoteBinding.Origin, daemon: String, local: UUID) -> String
-    /// paneAttach(_:daemon:local:claim:) takes the pane's lead with `claim`, for a split this Mac asked for.
-    func paneAttach(_ origin: RemoteBinding.Origin, daemon: String, local: UUID, claim: Bool) -> String
     func scratchAttach(_ origin: RemoteBinding.Origin, daemon: String, local: UUID) -> String
     /// scratchAttach(_:daemon:local:reclaim:) attaches a scratch again after its link dropped, taking back the lead the
     /// attach whose nonce is `reclaim` held then if nobody used it since.
@@ -14,10 +12,6 @@ public protocol RemoteAttachLines: AnyObject {
 }
 
 extension RemoteAttachLines {
-    public func paneAttach(_ origin: RemoteBinding.Origin, daemon: String, local: UUID, claim _: Bool) -> String {
-        paneAttach(origin, daemon: daemon, local: local)
-    }
-
     public func scratchAttach(_ origin: RemoteBinding.Origin, daemon: String, local: UUID, reclaim _: String?) -> String {
         scratchAttach(origin, daemon: daemon, local: local)
     }
@@ -45,27 +39,16 @@ extension AppStore {
             if layout.primary == splitOrigin {
                 guard swapPanes(id, allowingUnrealized: !realized) == nil else { return [] }
             }
-            // unrealized too: only a shown pane mounts, and only a mounted one realizes
-            if let axis = layout.axis.flatMap(SplitAxis.init(rawValue:)) {
-                session.splitAxis = axis
+            if realized {
+                if let axis = layout.axis.flatMap(SplitAxis.init(rawValue:)) {
+                    session.splitAxis = axis
+                }
+                setSplitVisibility(id, shown: layout.shown)
             }
-            setSplitVisibility(id, shown: layout.shown)
         }
         return [session.splitPaneIdentity, session.paneIdentity].compactMap { $0 }.filter {
             canCloseRemovedRemotePane($0, forSession: id)
         }
-    }
-
-    /// expectSplit notes that this Mac is asking the origin for a split the row does not have, so the pane takes the
-    /// lead and the focus when it attaches, even one whose replica was closed here.
-    public func expectSplit(forSession id: UUID) {
-        guard let session = session(withID: id), !session.hasSplit else { return }
-        session.remotePresentation?.splitRequested = true
-    }
-
-    /// dropExpectedSplit forgets an expectSplit(forSession:) the origin did not carry out.
-    public func dropExpectedSplit(forSession id: UUID) {
-        session(withID: id)?.remotePresentation?.splitRequested = false
     }
 
     /// attachOriginAdditions attaches a pane the saved layout lists once a removal here freed the split slot for it.
@@ -76,21 +59,17 @@ extension AppStore {
     }
 
     /// addOriginSplit attaches a pane the origin added after the attach into the row's empty split slot. A pane the
-    /// binding already maps is added again only when asked for here, so a replica closed here stays closed until then.
+    /// binding already maps is never added again, so a replica closed here stays closed.
     private func addOriginSplit(_ session: Session, layout: PresentationLayout, binding: RemoteBinding,
                                 origin: RemoteBinding.Origin, attach: RemoteAttachLines) {
-        let requested = layout.shown && session.remotePresentation?.splitRequested == true
-        let added = layout.panes.first { binding.localPane(forRemote: $0).map { requested && $0 != session.paneIdentity } ?? true }
-        guard !session.hasSplit, let added else { return }
+        guard !session.hasSplit, let added = layout.panes.first(where: { binding.localPane(forRemote: $0) == nil }) else { return }
         let local = UUID()
         let daemon = ZmxSupport.daemonName(for: added)
         session.remotePresentation?.binding = binding.adding(local: local, daemon: daemon)
-        session.remotePresentation?.splitRequested = false
         session.hasSplit = true
-        session.splitFocused = requested
         session.splitPaneIdentity = local
         session.splitAxis = layout.axis.flatMap(SplitAxis.init(rawValue:)) ?? .leftRight
-        session.splitInitialCommand = attach.paneAttach(origin, daemon: daemon, local: local, claim: requested)
+        session.splitInitialCommand = attach.paneAttach(origin, daemon: daemon, local: local)
         session.splitCommandWait = true
         session.isSplit = layout.shown
         if layout.shown { emitPaneVisibility(.paneSplit, session: session, shown: true) }

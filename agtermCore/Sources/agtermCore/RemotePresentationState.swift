@@ -59,9 +59,9 @@ public struct RemoteBinding: Equatable, Sendable {
     }
 
     /// adding is this binding with one more local pane attached to `daemon`, for a pane the origin added after the
-    /// attach. It replaces the mapping of a replica closed here, which only asking for the split again reaches.
+    /// attach. A mapping is never removed, so a pane closed here is never attached again.
     func adding(local: UUID, daemon: String) -> RemoteBinding {
-        RemoteBinding(remoteSessionID: remoteSessionID, daemonsByLocalPane: daemonsByLocalPane.filter { $0.value != daemon }.merging([local: daemon]) { $1 },
+        RemoteBinding(remoteSessionID: remoteSessionID, daemonsByLocalPane: daemonsByLocalPane.merging([local: daemon]) { $1 },
                       presentationVersion: presentationVersion, origin: origin, catalogOwned: catalogOwned,
                       originHeadless: originHeadless)
     }
@@ -131,8 +131,6 @@ public struct RemotePresentationState: Equatable, Sendable {
     /// originEnded is set once the origin said it removed the session for good. Unlike `Session.ended`, which a
     /// catalog or headless row keeps, the row itself is on its way out.
     public internal(set) var originEnded = false
-    /// splitRequested is set while a split this Mac asked for has no pane here yet.
-    public internal(set) var splitRequested = false
     /// followsCompanions is the `tree` read-back of the app holding the origin's companion list for this row.
     public internal(set) var followsCompanions = false
     var heldPanes: Set<UUID> = []
