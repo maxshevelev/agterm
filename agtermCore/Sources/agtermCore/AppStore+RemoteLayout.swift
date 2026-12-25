@@ -56,11 +56,11 @@ extension AppStore {
         }
     }
 
-    /// expectSplit notes that this Mac is asking the origin for a split the row's layout does not have, so the pane
-    /// takes the lead and the focus when it arrives. A split the origin only hides is not a new one.
+    /// expectSplit notes that this Mac is asking the origin for a split the row does not have, so the pane takes the
+    /// lead and the focus when it attaches, even one whose replica was closed here.
     public func expectSplit(forSession id: UUID) {
-        guard let state = session(withID: id)?.remotePresentation, state.layout?.panes.count == 1 else { return }
-        session(withID: id)?.remotePresentation?.splitRequested = true
+        guard let session = session(withID: id), !session.hasSplit else { return }
+        session.remotePresentation?.splitRequested = true
     }
 
     /// dropExpectedSplit forgets an expectSplit(forSession:) the origin did not carry out.
@@ -76,13 +76,14 @@ extension AppStore {
     }
 
     /// addOriginSplit attaches a pane the origin added after the attach into the row's empty split slot. A pane the
-    /// binding already maps is never added again, so a replica closed here stays closed.
+    /// binding already maps is added again only when asked for here, so a replica closed here stays closed until then.
     private func addOriginSplit(_ session: Session, layout: PresentationLayout, binding: RemoteBinding,
                                 origin: RemoteBinding.Origin, attach: RemoteAttachLines) {
-        guard !session.hasSplit, let added = layout.panes.first(where: { binding.localPane(forRemote: $0) == nil }) else { return }
+        let requested = session.remotePresentation?.splitRequested == true
+        let added = layout.panes.first { binding.localPane(forRemote: $0).map { requested && $0 != session.paneIdentity } ?? true }
+        guard !session.hasSplit, let added else { return }
         let local = UUID()
         let daemon = ZmxSupport.daemonName(for: added)
-        let requested = session.remotePresentation?.splitRequested == true
         session.remotePresentation?.binding = binding.adding(local: local, daemon: daemon)
         session.remotePresentation?.splitRequested = false
         session.hasSplit = true

@@ -2355,8 +2355,10 @@ It reads `lastAppliedIsDark`. Refuse it outside XCUITest; provide no CLI or skil
   `PresentationHub.restartRespawnKind`, and its receipt names this Mac's pane.
 - The viewer attaches what its origin adds after the attach (`applyRemoteLayout`, `RemoteAttachLines`): a pane in
   the layout with no mapping, into an empty split slot, including one a removal frees later
-  (`attachOriginAdditions`), and the scratch the layout names while `scratchShown` says so. A mapping is never
-  removed, so a replica closed here is never attached again. A split asked for here (`AppStore.expectSplit`, set before
+  (`attachOriginAdditions`), and the scratch the layout names while `scratchShown` says so. A replica closed
+  here keeps its mapping, so it is attached again only when its split is asked for here. The attach waits for the daemon's
+  socket (`awaitsDaemon`): the layout goes out before the origin starts the pane, and a stock attach would create the
+  daemon itself with the create-only guard. A split asked for here (`AppStore.expectSplit`, set before
   the forward since the layout can beat the reply) claims the lead and takes the focus; one added on the origin does
   neither. An attached row's scratch is its origin's
   (`Session.scratchFollowsOrigin`): `session.scratch` is refused while the row has no layout (`not connected`) or

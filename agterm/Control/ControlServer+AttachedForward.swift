@@ -263,12 +263,25 @@ extension ControlServer {
                 if case .split = forward { library.store(forSession: row)?.dropExpectedSplit(forSession: row) }
                 return Self.failure(outcome)
             }
+            // an origin already showing the split publishes no layout for it
+            if case .split = forward, let store = library.store(forSession: row) {
+                focusingRequestedSplit(of: row, in: store) { store.attachOriginAdditions(forSession: row, attach: self) }
+            }
             let response = await follow(then, reply: reply, origin: origin, row: row, recordsHistory: recordsHistory)
             if reply.ok, let pane = response.result?.restart.flatMap({ UUID(uuidString: $0.paneID) }) {
                 leadRestartedPane(pane, session: row)
             }
             return response
         }
+    }
+
+    /// focusingRequestedSplit runs `change` and focuses a split it attached, if this Mac asked for that split.
+    func focusingRequestedSplit(of row: UUID, in store: AppStore, _ change: () -> Void) {
+        let hadSplit = store.session(withID: row)?.hasSplit == true
+        change()
+        // only a split asked for here arrives focused
+        guard !hadSplit, let session = store.session(withID: row), session.isSplit, session.splitFocused else { return }
+        actions.focusSplitPane(session, wantSplit: true)
     }
 
     private func runOnOrigin(_ forward: AttachedForward, origin: AttachedOrigin, attaches: Bool) async -> AttachedOutcome {
@@ -406,7 +419,7 @@ extension ControlServer: RemoteAttachLines {
     func paneAttach(_ origin: RemoteBinding.Origin, daemon: String, local: UUID, claim: Bool) -> String {
         let lead = ZmxLeadAttachment(claim: claim)
         guard let line = try? RemoteSession.attachPaneCommand(host: origin.host, endpoint: origin.endpoint, daemon: daemon,
-                                                              session: origin.sessionName, pane: .right, lead: lead) else {
+                                                              session: origin.sessionName, pane: .right, lead: lead, awaitsDaemon: true) else {
             return Self.unaddressable(origin.host, what: "pane")
         }
         ZmxLeadBook.shared.begin(lead, pane: local)
@@ -421,7 +434,7 @@ extension ControlServer: RemoteAttachLines {
     func scratchAttach(_ origin: RemoteBinding.Origin, daemon: String, local: UUID, reclaim: String?) -> String {
         let lead = ZmxLeadAttachment(claim: false, reclaim: reclaim)
         guard let line = try? RemoteSession.attachPaneCommand(host: origin.host, endpoint: origin.endpoint, daemon: daemon,
-                                                              session: "scratch", pane: .left, lead: lead) else {
+                                                              session: "scratch", pane: .left, lead: lead, awaitsDaemon: true) else {
             return Self.unaddressable(origin.host, what: "scratch")
         }
         ZmxLeadBook.shared.begin(lead, pane: local)

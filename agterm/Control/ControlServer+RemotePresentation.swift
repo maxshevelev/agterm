@@ -192,11 +192,8 @@ extension ControlServer {
             sound: { [weak self] sound in self?.playRemoteSound(sound, forSession: id) },
             layout: { [weak self] layout in
                 guard let self, let store = library.store(forSession: id) else { return }
-                let hadSplit = store.session(withID: id)?.hasSplit == true
-                agtermApp.applyRemoteLayout(layout, store: store, sessionID: id, library: library, attach: self)
-                // only a split asked for here arrives focused
-                if !hadSplit, let session = store.session(withID: id), session.isSplit, session.splitFocused {
-                    actions.focusSplitPane(session, wantSplit: true)
+                focusingRequestedSplit(of: id, in: store) {
+                    agtermApp.applyRemoteLayout(layout, store: store, sessionID: id, library: self.library, attach: self)
                 }
             },
             pageRequest: { [weak self] page in
