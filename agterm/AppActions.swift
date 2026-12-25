@@ -77,11 +77,11 @@ final class AppActions {
 
     /// The `.agtermAutoFollowed` observer token, installed once in `init` so an idle auto-follow in the key
     /// window moves first responder into the newly selected session.
-    private var autoFollowObserver: NSObjectProtocol?
+    private nonisolated(unsafe) var autoFollowObserver: NSObjectProtocol?
 
     /// Cancels every window-scoped picker on the synchronous `willTerminate`, never on
     /// `applicationShouldTerminate`: a waiting pick caller gets `cancelled` without delaying quit.
-    private var terminationObserver: NSObjectProtocol?
+    private nonisolated(unsafe) var terminationObserver: NSObjectProtocol?
 
     init(library: WindowLibrary) {
         self.library = library
@@ -100,8 +100,9 @@ final class AppActions {
         }
     }
 
-    // isolated to read init's `@MainActor` non-Sendable tokens; rare (app-lifetime) but an unbalanced leak.
-    isolated deinit {
+    // not `isolated`: macOS 15's Swift runtime aborts in it when a task-local is bound, as in every hosted test that
+    // drops its actions. The tokens are set only in init, and removeObserver is thread-safe.
+    deinit {
         if let autoFollowObserver { NotificationCenter.default.removeObserver(autoFollowObserver) }
         if let terminationObserver { NotificationCenter.default.removeObserver(terminationObserver) }
     }

@@ -13,8 +13,8 @@ import Foundation
 /// LOCKED, so wake is the earliest correct moment to re-attempt and no unlock hook is needed.
 @MainActor
 final class SystemWakeObserver {
-    private var wakeObserver: NSObjectProtocol?
-    private var clockObserver: NSObjectProtocol?
+    private nonisolated(unsafe) var wakeObserver: NSObjectProtocol?
+    private nonisolated(unsafe) var clockObserver: NSObjectProtocol?
     private let onTimeJump: @MainActor () -> Void
 
     /// onTimeJump runs at display wake and on a system clock change: the timers behind snooze return times
@@ -46,7 +46,8 @@ final class SystemWakeObserver {
         }
     }
 
-    isolated deinit {
+    // not `isolated`: see AppActions.deinit
+    deinit {
         if let wakeObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
         }

@@ -6,7 +6,7 @@ import Network
 final class RemoteLinkObserver {
     private let onRetry: @MainActor () -> Void
     private let monitor = NWPathMonitor()
-    private var wakeObserver: NSObjectProtocol?
+    private nonisolated(unsafe) var wakeObserver: NSObjectProtocol?
     private var watching = false
     private var reported = false
 
@@ -41,7 +41,8 @@ final class RemoteLinkObserver {
         if reported, satisfied { onRetry() }
     }
 
-    isolated deinit {
+    // not `isolated`: see AppActions.deinit
+    deinit {
         monitor.cancel()
         if let wakeObserver { NotificationCenter.default.removeObserver(wakeObserver) }
     }
