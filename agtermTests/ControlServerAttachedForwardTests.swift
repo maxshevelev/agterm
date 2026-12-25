@@ -107,6 +107,26 @@ final class ControlServerAttachedForwardTests: XCTestCase {
             "--pane right --pane-id \(originRight.uuidString.lowercased())"), line(runner, 0))
     }
 
+    func testAskingForASplitClosedHereShowsItOnTheOriginAndAttachesItAsLeader() async throws {
+        let runner = ScriptedRunner([ok()])
+        let (server, store) = try makeServer(runner)
+        let row = try attachedRow(in: store, split: true)
+        store.applyRemoteLayout(PresentationLayout(panes: [originLeft, originRight], primary: originLeft, axis: "vertical", shown: true),
+                                forSession: row.id, attach: server)
+        store.setRemoteConnection(.connected, forSession: row.id)
+        store.closeSplit(row.id)
+
+        let reply = try await run(server, ControlRequest(cmd: .sessionSplit, target: row.id.uuidString))
+
+        XCTAssertTrue(reply.ok, reply.error ?? "")
+        XCTAssertTrue(line(runner, 0).contains("session split visibility on "), line(runner, 0))
+        XCTAssertTrue(row.isSplit)
+        XCTAssertTrue(row.splitFocused)
+        let attach = try XCTUnwrap(row.splitInitialCommand)
+        XCTAssertTrue(attach.contains("ZMX_MANAGED_CLAIM"), attach)
+        XCTAssertTrue(attach.contains("until ["), attach)
+    }
+
     func testACompanionTheOriginDidNotEndOutlivesItsTerminatedParentHere() async throws {
         let runner = ScriptedRunner([ok(ControlResult(closed: ["origin-1"]))])
         let (server, store) = try makeServer(runner)

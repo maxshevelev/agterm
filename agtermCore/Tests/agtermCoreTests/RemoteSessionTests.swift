@@ -48,7 +48,7 @@ struct RemoteSessionTests {
         let zmx = try fake.installZmx()
         let socket = fake.root.appendingPathComponent(daemon)
         let sleep = fake.root.appendingPathComponent("sleep")
-        try "#!/bin/sh\n[ ! -s '\(fake.root.path)/calls' ] && : > '\(socket.path)'\n".write(to: sleep, atomically: true, encoding: .utf8)
+        try "#!/bin/sh\n: > '\(socket.path)'\n".write(to: sleep, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: sleep.path)
 
         let run = try fake.runRemote(RemoteSession.attachCommand(

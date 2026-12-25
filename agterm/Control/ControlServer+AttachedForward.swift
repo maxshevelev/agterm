@@ -142,7 +142,9 @@ extension ControlServer {
         case .sessionDuplicate:
             return .success((.duplicate(after: session, cwd: row.focusedCwd), .attachAfter))
         case .sessionSplit:
-            return .success((.split(session: session, mode: args?.mode ?? "toggle", axis: args?.axis), .none))
+            // the origin would toggle its own split, hiding one that is only missing here
+            let mode = args?.mode ?? "toggle"
+            return .success((.split(session: session, mode: mode == "toggle" && !row.hasSplit ? "on" : mode, axis: args?.axis), .none))
         case .sessionSplitClose:
             return .success((.closeSplit(session: session), .none))
         case .sessionScratch:
@@ -257,16 +259,11 @@ extension ControlServer {
             return await runTerminate(terminate)
         case .forward(let forward, let origin, let row, let then, let attaches):
             // the layout with the new pane can arrive before the reply
-            if case .split(_, let mode, _) = forward, mode != "off" { library.store(forSession: row)?.expectSplit(forSession: row) }
+            let opensSplit = if case .split(_, let mode, _) = forward { mode != "off" } else { false }
+            if opensSplit { library.store(forSession: row)?.expectSplit(forSession: row) }
             let outcome = await runOnOrigin(forward, origin: origin, attaches: attaches)
-            guard case .done(let reply) = outcome else {
-                if case .split = forward { library.store(forSession: row)?.dropExpectedSplit(forSession: row) }
-                return Self.failure(outcome)
-            }
-            // an origin already showing the split publishes no layout for it
-            if case .split = forward, let store = library.store(forSession: row) {
-                focusingRequestedSplit(of: row, in: store) { store.attachOriginAdditions(forSession: row, attach: self) }
-            }
+            if opensSplit { settleRequestedSplit(of: row, outcome) }
+            guard case .done(let reply) = outcome else { return Self.failure(outcome) }
             let response = await follow(then, reply: reply, origin: origin, row: row, recordsHistory: recordsHistory)
             if reply.ok, let pane = response.result?.restart.flatMap({ UUID(uuidString: $0.paneID) }) {
                 leadRestartedPane(pane, session: row)
@@ -275,13 +272,30 @@ extension ControlServer {
         }
     }
 
-    /// focusingRequestedSplit runs `change` and focuses a split it attached, if this Mac asked for that split.
-    func focusingRequestedSplit(of row: UUID, in store: AppStore, _ change: () -> Void) {
-        let hadSplit = store.session(withID: row)?.hasSplit == true
-        change()
-        // only a split asked for here arrives focused
-        guard !hadSplit, let session = store.session(withID: row), session.isSplit, session.splitFocused else { return }
-        actions.focusSplitPane(session, wantSplit: true)
+    /// settleRequestedSplit attaches a split the origin already showed, for which it publishes no layout, and lets a
+    /// request nothing answered lapse, so a split opened on the origin later is not taken for it.
+    private func settleRequestedSplit(of row: UUID, _ outcome: AttachedOutcome) {
+        guard let store = library.store(forSession: row) else { return }
+        if case .refused = outcome { return store.dropExpectedSplit(forSession: row) }
+        // a dropped stream keeps its last layout, which can list a pane that is gone
+        if case .done = outcome, let state = store.session(withID: row)?.remotePresentation, state.splitRequested,
+           state.connection == .connected, let layout = state.layout {
+            applyOriginLayout(layout, to: row, in: store)
+        }
+        guard store.session(withID: row)?.remotePresentation?.splitRequested == true else { return }
+        Task { [weak store] in
+            try? await Task.sleep(for: .seconds(30))
+            store?.dropExpectedSplit(forSession: row)
+        }
+    }
+
+    /// applyOriginLayout applies `layout` to `row` and focuses the split this Mac asked for if that attached it.
+    func applyOriginLayout(_ layout: PresentationLayout, to row: UUID, in store: AppStore) {
+        let requested = store.session(withID: row)?.remotePresentation?.splitRequested == true
+        agtermApp.applyRemoteLayout(layout, store: store, sessionID: row, library: library, attach: self)
+        guard requested, let session = store.session(withID: row), session.isSplit,
+              session.remotePresentation?.splitRequested == false else { return }
+        actions.focusSplitPane(session, wantSplit: session.splitFocused)
     }
 
     private func runOnOrigin(_ forward: AttachedForward, origin: AttachedOrigin, attaches: Bool) async -> AttachedOutcome {

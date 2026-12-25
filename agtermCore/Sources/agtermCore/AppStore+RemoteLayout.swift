@@ -79,7 +79,7 @@ extension AppStore {
     /// binding already maps is added again only when asked for here, so a replica closed here stays closed until then.
     private func addOriginSplit(_ session: Session, layout: PresentationLayout, binding: RemoteBinding,
                                 origin: RemoteBinding.Origin, attach: RemoteAttachLines) {
-        let requested = session.remotePresentation?.splitRequested == true
+        let requested = layout.shown && session.remotePresentation?.splitRequested == true
         let added = layout.panes.first { binding.localPane(forRemote: $0).map { requested && $0 != session.paneIdentity } ?? true }
         guard !session.hasSplit, let added else { return }
         let local = UUID()

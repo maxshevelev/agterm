@@ -132,7 +132,7 @@ public struct RemotePresentationState: Equatable, Sendable {
     /// catalog or headless row keeps, the row itself is on its way out.
     public internal(set) var originEnded = false
     /// splitRequested is set while a split this Mac asked for has no pane here yet.
-    var splitRequested = false
+    public internal(set) var splitRequested = false
     /// followsCompanions is the `tree` read-back of the app holding the origin's companion list for this row.
     public internal(set) var followsCompanions = false
     var heldPanes: Set<UUID> = []
