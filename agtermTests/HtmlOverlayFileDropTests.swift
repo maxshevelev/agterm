@@ -158,8 +158,9 @@ final class HtmlOverlayFileDropTests: HtmlPageTestCase {
         }
         XCTAssertTrue(page.webView.readSelection(from: text))
 
-        try await waitFor("text pasted") { self.probe.messages.contains("paste:0:plain words") }
-        XCTAssertEqual(probe.messages.filter { $0.hasPrefix("paste:") }, ["paste:0:plain words"])
+        // macOS 15's WebKit sends no paste event for this read, only the inserted text
+        try await waitForScript("document.getElementById('t').value", in: page.webView) { $0 == "plain words" }
+        XCTAssertEqual(probe.messages.filter { $0.hasPrefix("paste:") && $0 != "paste:0:plain words" }, [])
         XCTAssertEqual(copies.calls.map(\.offer), [PasteOffer(urls: [file]), PasteOffer(image: Self.png)])
         XCTAssertEqual(events.map(\.kind), ["paste", "paste"])
         XCTAssertEqual(events.map(\.x), [nil, nil])

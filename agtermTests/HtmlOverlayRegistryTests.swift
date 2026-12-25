@@ -254,7 +254,13 @@ final class HtmlOverlayRegistryTests: HtmlPageTestCase {
     }
 
     func testAFolderGrantKeepsFilesOutsideItOut() async throws {
-        try "document.title = 'outside ran'".write(to: directory.appendingPathComponent("outside.js"), atomically: true, encoding: .utf8)
+        // macOS 15's WebKit reads the whole user temp folder whatever the grant
+        let outer = try XCTUnwrap(FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first)
+            .appendingPathComponent("agterm-html-grant-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: outer) }
+        pages = outer.appendingPathComponent("pages")
+        try FileManager.default.createDirectory(at: pages, withIntermediateDirectories: true)
+        try "document.title = 'outside ran'".write(to: outer.appendingPathComponent("outside.js"), atomically: true, encoding: .utf8)
         try write("c.html", #"<title>C</title><script src="../outside.js"></script>"#)
         let page = try open(file: "c.html", grant: pages.path, javascript: true)
         _ = try registry.webPage(for: page, store: store)
@@ -452,7 +458,8 @@ final class HtmlOverlayRegistryTests: HtmlPageTestCase {
         text.clearContents()
         text.setString("plain words", forType: .string)
         XCTAssertTrue(page.webView.readSelection(from: text))
-        try await waitFor("text pasted") { probe.messages.contains("paste:0:plain words") }
+        // macOS 15's WebKit sends no paste event for this read, only the inserted text
+        try await waitForScript("document.getElementById('t').value", in: page.webView) { $0 == "plain words" }
         XCTAssertFalse(probe.messages.contains { $0.hasPrefix("file:") || $0.hasPrefix("paste:1") }, "\(probe.messages)")
     }
 
