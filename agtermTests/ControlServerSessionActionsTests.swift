@@ -148,6 +148,95 @@ final class ControlServerSessionActionsTests: XCTestCase {
         return (store, try XCTUnwrap(store.addSession(toWorkspace: owner, cwd: NSHomeDirectory())))
     }
 
+    func testASplitAnotherMacAttachesLeavesTheFocusedPaneAndTheKeyboardAlone() async throws {
+        let (store, session) = try addSession()
+        store.selectSession(session.id)
+        let id = try XCTUnwrap(library.activeWindowID)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 360, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        WindowRegistry.shared.register(id, window: window)
+        defer { WindowRegistry.shared.unregister(id) }
+        let (pane, other) = (FocusableView(), FocusableView())
+        window.contentView?.addSubview(pane)
+        window.contentView?.addSubview(other)
+        XCTAssertTrue(window.makeFirstResponder(pane))
+        var args = ControlArgs(mode: "on")
+        args.attachPending = true
+
+        let response = await server.dispatch(ControlRequest(cmd: .sessionSplit, target: session.id.uuidString, args: args))
+
+        XCTAssertTrue(response.ok, response.error ?? "")
+        XCTAssertTrue(session.isSplit)
+        XCTAssertFalse(session.splitFocused)
+
+        pane.removeFromSuperview()
+        XCTAssertTrue(window.firstResponder === window)
+        window.contentView?.addSubview(pane)
+        for _ in 0..<30 where window.firstResponder !== pane { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(window.firstResponder === pane)
+
+        XCTAssertTrue(window.makeFirstResponder(other))
+        actions.keepKeyboard(on: pane, of: session)
+        XCTAssertTrue(window.firstResponder === other)
+    }
+
+    func testAHideFromTheOriginGivesTheKeyboardBackToItsPane() async throws {
+        let (store, session) = try addSession()
+        store.selectSession(session.id)
+        store.toggleSplit(session.id)
+        session.surface = SessionRestoreTestSurface(paneToken: "left")
+        session.splitSurface = SessionRestoreTestSurface(paneToken: "right")
+        let (left, right) = (UUID(), UUID())
+        store.bindRemote(RemoteBinding(remoteSessionID: "origin", daemonsByLocalPane: [
+            session.paneIdentity: ZmxSupport.daemonName(for: left),
+            try XCTUnwrap(session.splitPaneIdentity): ZmxSupport.daemonName(for: right),
+        ], presentationVersion: 1), forSession: session.id)
+        let id = try XCTUnwrap(library.activeWindowID)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 360, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        WindowRegistry.shared.register(id, window: window)
+        defer { WindowRegistry.shared.unregister(id) }
+        let pane = FocusableView()
+        window.contentView?.addSubview(pane)
+        XCTAssertTrue(window.makeFirstResponder(pane))
+        server.attachPresentationHub()
+
+        store.applyRemoteLayout(PresentationLayout(panes: [left, right], primary: left, axis: "vertical", shown: false),
+                                forSession: session.id, attach: NoAttachLines())
+        XCTAssertFalse(session.isSplit)
+        pane.removeFromSuperview()
+        window.contentView?.addSubview(pane)
+
+        for _ in 0..<30 where window.firstResponder !== pane { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(window.firstResponder === pane)
+    }
+
+    func testClosingTheSplitLeavesTheKeyboardInTheSurvivorsFindField() throws {
+        let (store, session) = try addSession()
+        store.selectSession(session.id)
+        store.toggleSplit(session.id)
+        let left = GhosttySurfaceView(workingDirectory: NSTemporaryDirectory())
+        defer { left.teardown(); left.removeFromSuperview() }
+        let id = try XCTUnwrap(library.activeWindowID)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 360, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        WindowRegistry.shared.register(id, window: window)
+        defer { WindowRegistry.shared.unregister(id) }
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 100, height: 24))
+        window.contentView?.addSubview(left)
+        window.contentView?.addSubview(field)
+        session.surface = left
+        session.searchActive = true
+        session.searchSurface = left
+        XCTAssertTrue(window.makeFirstResponder(field))
+        let editor = try XCTUnwrap(window.firstResponder as? NSText)
+
+        XCTAssertTrue(server.closeSessionSplit(session.id.uuidString, window: nil).ok)
+
+        XCTAssertFalse(session.hasSplit)
+        XCTAssertTrue(window.firstResponder === editor)
+    }
+
     func testSwapImmediatelyAfterSplitOnWaitsForBothSlots() async throws {
         let (_, session) = try addSession()
         XCTAssertTrue(server.splitSession(session.id.uuidString, window: nil, mode: "on").ok)
@@ -409,7 +498,7 @@ final class ControlServerSessionActionsTests: XCTestCase {
                        "overlay ended: canceled")
     }
 
-    func testAHeldWaitSurfaceKeepsItsSlotUntilClosedWithItsResultReadable() throws {
+    func testAHeldWaitSurfaceKeepsItsSlotUntilClosedWithItsResultReadable() async throws {
         let (store, session) = try addSession()
         try present(session)
         let options = ControlSessionOverlayOpenOptions(command: "true", cwd: nil, wait: true, sizePercent: nil,
@@ -419,7 +508,8 @@ final class ControlServerSessionActionsTests: XCTestCase {
 
         XCTAssertEqual(server.sessionOverlayResult(session.id.uuidString, window: nil, pane: nil).result?.exitCode, 3)
         XCTAssertNotNil(store.controlTree().workspaces.flatMap(\.sessions).first { $0.id == session.id.uuidString }?.remoteOverlays)
-        XCTAssertTrue(server.closeSessionOverlay(session.id.uuidString, window: nil, pane: nil).ok)
+        let closed = await server.closeSessionOverlay(session.id.uuidString, window: nil, pane: nil)
+        XCTAssertTrue(closed.ok)
 
         XCTAssertTrue(session.remoteOverlays.slots.isEmpty)
         XCTAssertEqual(server.sessionOverlayResult(session.id.uuidString, window: nil, pane: nil).result?.exitCode, 3)
@@ -570,6 +660,16 @@ final class ControlServerSessionActionsTests: XCTestCase {
         XCTAssertEqual(toMain.result?.pane, "left")
         XCTAssertEqual(session.restoreCommand, "echo main")
     }
+}
+
+@MainActor
+private final class FocusableView: NSView {
+    override var acceptsFirstResponder: Bool { true }
+}
+
+private final class NoAttachLines: RemoteAttachLines {
+    func paneAttach(_ origin: RemoteBinding.Origin, daemon: String, local: UUID) -> String { "" }
+    func scratchAttach(_ origin: RemoteBinding.Origin, daemon: String, local: UUID) -> String { "" }
 }
 
 @MainActor

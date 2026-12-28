@@ -501,7 +501,7 @@ private func validateBindings(_ alternatives: [MonitorAlternative], menuOwners: 
 
 /// Reject alternatives starting with a built-in primary chord. The matcher cannot both fire a
 /// single-chord action and wait for a longer binding such as `cmd+t>s` on the same prefix.
-/// Reserved shortcuts preempt the matcher at any position, including the tail of `ctrl+a>ctrl+1`.
+/// The session switcher preempts the matcher at any position, including the tail of `ctrl+a>ctrl+tab`.
 /// These checks apply to both commands and built-in alternatives. `menuOwners` already has every
 /// override applied, so a bind may freely reuse a default chord the user moved a built-in off of. A rejected
 /// override's revived default names its owner in the diagnostic because the conflict was not visible as written.
@@ -515,7 +515,7 @@ private func dropShadowedAlternatives(_ alternatives: [MonitorAlternative],
         if let first = alternative.keybind.first, let owner = menuOwners[first] {
             let namesOwner = revertedDefaults.contains(owner) && alternative.target != .builtin(owner)
             conflictKind = namesOwner ? "built-in '\(owner.rawValue)'" : "a built-in"
-        } else if alternative.keybind.contains(where: isReservedMonitorChord) {
+        } else if alternative.keybind.contains(where: isSwitcherChord) {
             conflictKind = "a reserved shortcut"
         } else {
             conflictKind = nil
@@ -726,7 +726,7 @@ private func splitMapAlternatives(_ parsed: Alternatives, line: Int,
     for alternative in parsed {
         // a chord owned by an always-on NSEvent monitor can't be a menu key-equivalent without dead-racing
         // the monitor, and is just as dead deeper in a sequence, so reject it at any position.
-        guard !alternative.keybind.contains(where: isReservedMonitorChord) else {
+        guard !alternative.keybind.contains(where: isSwitcherChord) else {
             diagnostics.append(KeymapDiagnostic(
                 line: line,
                 message: "chord '\(alternative.raw)' is a reserved shortcut; \(scope.mapSkipped)"))

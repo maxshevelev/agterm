@@ -69,7 +69,8 @@ paths:
   a partial group attach moves the failure to the new parent row, and a window with no session or a parent
   row already gone falls back to `notifyCommandFailure`. `RemoteAttachHud` opens only into an empty slot, its own
   panel, or an error panel an earlier one left: another operation's progress or a script's HUD stays, and the
-  failure goes to the notification. Paste reuses it for its copy panel.
+  failure goes to the notification. Paste reuses it for its copy panel
+  with a longer time, since a copy may outlast an attach.
 - File ▸ Edit Remotes… (palette row, cannot be bound) follows Reload Config and opens `remotes.conf` in the
   editor overlay through `AppActions.editRemotes`, writing `ConfigPaths.starterRemotesConf` only then: a launch never
   creates the file. It has no Reload twin, since `RemotesWatcher` follows the file, and no control command, by the
@@ -178,7 +179,8 @@ paths:
 - Scratch is searchable. With no cover on top, `searchTarget` checks the scratch FIRST, then the focused surface,
   so the scratch above a pane overlay keeps Command-F.
 - On scratch exit, clear search only when `searchSurface === scratchSurface`; pane-owned search survives.
-  Split/primary teardown follows the same ownership rule.
+  Split/primary teardown follows the same ownership rule, and every pane close leaves the keyboard in a Find field
+  still open on the survivor (`AppActions.findHasKeyboard`), a hidden survivor included.
 
 ## Split panes
 
@@ -192,8 +194,8 @@ paths:
   command; `closeSplitPane` keeps primary when both exist and otherwise closes the session.
   `focusAfterReparent` restores focus after the surviving view changes host.
 - Pane focus actions, menu/palette, and `session.focus` gate on `hasSplit`, not `isSplit`, so they also swap
-  the maximized hidden pane. KeyboardMonitor reserves physical Ctrl-1 and Ctrl-2 and consumes
-  them even when no split exists.
+  the maximized hidden pane. KeyboardMonitor uses physical Ctrl-1 and Ctrl-2 as fallbacks when
+  no binding matches and consumes the fallback even when no split exists.
 - Swap Panes is a role-and-view exchange, exposed through View, the action palette, and `session.swap` with
   no default shortcut. It gates on `hasSplit`, including a hidden split, and stays available under terminal
   zoom and the dashboard. Focus follows the terminal; axis and ratio stay with the layout.
@@ -227,7 +229,7 @@ paths:
   reads as 1pt against 32pt shown: its opacity-0 wrapper sits at the deck top. Every switch therefore
   resized both panes by about 2 rows and showed a stale frame under the titlebar. `DeckPaneInset` lays
   every pane out from `terminalDeckTop` instead, and the probe's top/bottom inset uses the same value.
-  A zero deck top (hidden toolbar) has no offset wrapper, so both keep the native inset there.
+  A split pane's host applies the native inset with the toolbar hidden too, so a zero deck top gets no exception.
   SwiftUI still moves a hidden top/bottom divider when the native inset flips, so that change stays a
   re-arm trigger and leaves a one-frame divider jump on show. Moving the content below the band
   removed every resize but made the compact toolbar look taller, which was rejected.
@@ -314,6 +316,15 @@ paths:
 - `revealActiveBlockedPane` focuses right only while the split exists, realized or not,
   explicitly chooses primary for left/nil, and shows/focuses scratch. Promotion retags right to left.
   Idle/active never change pane or dismiss scratch.
+  Plain visits (session/workspace navigation, session palette, sidebar, Dock recents, Snoozed) pass `keepingChosenPane`:
+  a hidden split keeps the pane chosen since the status asked for one (`Session.keepsChosenPane`),
+  and a scratch over it while the status is on the other pane.
+  A new completion or block ends the choice; a repeated block of the same pane does not.
+  Viewers tell the two apart by the origin's `PresentationStatus.attentionSince`, across a reconnect or a swap too.
+  An explicit pane pick goes through `Session.choosePane`; a reveal writes `splitFocused` alone.
+  A hide counts only for whoever asked for it: a layout from another Mac and a split relayed with
+  `--attach-pending` record none, and a hide sent to another host counts once that host confirms it;
+  until the answer the pane is only held (`Session.choiceByHiding`).
   Navigation, palettes, sidebar, Dock menu, titlebar attention, and auto-follow share it.
 - Sidebar selection expansion/scroll makes the target visible. Spatial navigation is distinct from MRU
   Ctrl-Tab and fuzzy Ctrl-P.

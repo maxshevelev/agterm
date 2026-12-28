@@ -4,7 +4,8 @@ import agtermCore
 
 /// HtmlOverlayRegistry owns the page of every open HTML overlay, web or native text, keyed by the page's id rather than
 /// by a host view or a pane, so a page survives remounts, session switches, pane swaps and the soft-close
-/// window. It drops a page only when the model releases it through `HtmlOverlayReleases`.
+/// window. It drops a page only when the model releases it through `HtmlOverlayReleases`, or at once when `viewPage` built
+/// it for an overlay that has left its slot.
 @MainActor
 final class HtmlOverlayRegistry {
     static let shared = HtmlOverlayRegistry()
@@ -57,6 +58,15 @@ final class HtmlOverlayRegistry {
                                   browser: browser)
         page.wire(to: store)
         pages[overlay.id] = page
+        return page
+    }
+
+    /// viewPage is `page(for:)` for a view, which can still draw an overlay that has left its slot. A page made for one is
+    /// closed at once, or it would run unseen and could take a review from the page that shows it.
+    func viewPage(for overlay: HtmlOverlay, store: AppStore, backgroundColor: String?) -> any OverlayPage {
+        if let page = pages[overlay.id] { return page }
+        let page = page(for: overlay, store: store, backgroundColor: backgroundColor)
+        if !store.pageShown(overlay.id) { release(overlay.id) }
         return page
     }
 
@@ -155,14 +165,30 @@ final class HtmlOverlayRegistry {
     }
 
     /// focusCover gives first responder to the page covering `session` and returns true when a page
-    /// covers it, mounted or not: the caller must then leave the hidden terminal beneath alone.
-    @discardableResult func focusCover(of session: Session) -> Bool {
+    /// covers it, mounted or not: the caller must then leave the hidden terminal beneath alone. `field` puts the keyboard
+    /// in a field instead when it is that page's.
+    @discardableResult func focusCover(of session: Session, placing field: PageFieldReturn? = nil) -> Bool {
         guard let overlay = session.topmostHtmlOverlay else { return false }
         if let page = pages[overlay.id], let window = page.view.window, !page.holdsFocus,
            !GhosttySurfaceView.paletteOwnsFocus(in: window), !page.deferFocusToAsk(in: session) {
-            window.makeFirstResponder(page.focusView)
+            if let field, field.page == overlay.id { field.focus() } else { window.makeFirstResponder(page.focusView) }
         }
         return true
+    }
+
+    /// fieldReturn is `OverlayPage.fieldReturn` of the page `holder` is in.
+    func fieldReturn(to holder: NSView) -> PageFieldReturn? {
+        pages.values.first { holder.isDescendant(of: $0.view) }?.fieldReturn()
+    }
+
+    /// typedPage is the page `holder` is in, when text is being typed there.
+    func typedPage(_ holder: NSView) -> UUID? {
+        pages.first { holder.isDescendant(of: $1.view) && (KeyboardMonitor.editsText(holder) || $1.reviewed?.isWriting == true) }?.key
+    }
+
+    /// coverHoldsFocus says whether the page covering `session` has the keyboard.
+    func coverHoldsFocus(of session: Session) -> Bool {
+        session.topmostHtmlOverlay.flatMap { pages[$0.id] }?.holdsFocus == true
     }
 
     /// refocus returns the keyboard to whatever covers `session` after a cover closed or changed.
@@ -235,10 +261,13 @@ extension HtmlOverlayPage {
         // a split collapse or pane move takes the view out of its window with no visibility update
         webView.onDetach = { [weak self] in self?.endPrompt() }
         // an unhandled Esc returns only after the web process replies, so the page must still hold the keyboard then
-        webView.onCancel = overlay.escapeAction == nil ? nil : { [weak store, weak webView] in
+        webView.onCancel = overlay.escapeAction == nil && reviewPage == nil ? nil : { [weak store, weak webView, weak reviewPage] in
             guard let webView, webView.window?.firstResponder === webView,
                   !GhosttySurfaceView.paletteOwnsFocus(in: webView.window) else { return }
-            store?.escapeHtmlOverlay(id)
+            if let reviewPage { reviewPage.stepBack() } else { store?.escapeHtmlOverlay(id) }
+        }
+        if let reviewPage, let review = overlay.source.reviewID {
+            reviewPage.end = { [weak store] exit, done in done(store?.closeReview(review, exit)) }
         }
         webView.onUserInput = { [weak self, weak store] in
             self?.promptsSilenced = false

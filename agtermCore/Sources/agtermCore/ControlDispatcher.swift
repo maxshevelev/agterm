@@ -18,6 +18,7 @@ public struct ControlDispatcher {
             return ControlResponse(ok: false, error: "operation receipts are not taken by this agterm")
         }
         switch request.cmd {
+        case .actionRun: return dispatchAction(request)
         case .tree:
             return actions.controlTree(window: request.args?.window)
         case .eventsRead:
@@ -36,7 +37,7 @@ public struct ControlDispatcher {
             return actions.unsnoozeSession(request.target, window: request.args?.window)
         case .sessionRestart:
             return await dispatchSessionRestart(request)
-        case .sessionSplit, .sessionSplitClose, .sessionSwap, .sessionLead, .sessionScratch, .sessionFocus,
+        case .sessionSplit, .sessionSplitClose, .sessionSplitClosePane, .sessionSwap, .sessionLead, .sessionScratch, .sessionFocus,
                 .sessionResize, .surfaceZoom, .surfaceCursor, .sessionType,
                 .sessionCopy, .sessionPaste, .sessionPasteText, .sessionSelectAll, .sessionSearch, .sessionOverlayOpen,
                 .sessionOverlayClose, .sessionOverlayResize, .sessionOverlayReload, .sessionOverlayNavigate,
@@ -47,7 +48,9 @@ public struct ControlDispatcher {
                 .sessionText:
             return await dispatchSessionSurfaceCommand(request)
         case .sessionOverlayJobRun, .sessionOverlayPageServe:
-            return dispatchSessionOverlayCommand(request)
+            return await dispatchSessionOverlayCommand(request)
+        case .reviewOpen, .reviewShow, .reviewNote, .reviewAnswer, .reviewSubmit, .reviewCancel, .reviewResult, .reviewMove, .reviewLater:
+            return await dispatchReviewCommand(request)
         case .sessionCompanionNew, .sessionCompanionPage, .sessionPage, .sessionCompanionDuplicate, .sessionCompanionConvert,
                 .sessionCompanionMove, .sessionCompanionPromote, .sessionCompanionPageAttach, .sessionCollapse, .sessionExpand:
             return await dispatchCompanionCommand(request)
@@ -384,12 +387,17 @@ public struct ControlDispatcher {
     private func dispatchWorkspaceCommand(_ request: ControlRequest) -> ControlResponse {
         switch request.cmd {
         case .workspaceNew:
-            switch Self.creationTint(request.args) {
+            let args = request.args
+            if args?.after != nil, args?.before != nil {
+                return ControlResponse(ok: false, error: "use either --after or --before, not both")
+            }
+            switch Self.creationTint(args) {
             case .failure(let rejection):
                 return ControlResponse(ok: false, error: rejection.message)
             case .success(let tint):
-                return actions.createWorkspace(window: request.args?.window, name: request.args?.name,
-                                               collapsed: request.args?.collapsed ?? false, tint: tint)
+                return actions.createWorkspace(ControlWorkspaceCreateOptions(
+                    window: args?.window, name: args?.name, collapsed: args?.collapsed ?? false,
+                    after: args?.after, before: args?.before, tint: tint))
             }
         case .workspaceSelect:
             return actions.selectWorkspace(request.target, window: request.args?.window)
@@ -458,9 +466,14 @@ public struct ControlDispatcher {
                 axis = nil
             }
             return actions.splitSession(request.target, window: request.args?.window,
-                                        mode: request.args?.mode, axis: axis)
+                                        mode: request.args?.mode, axis: axis, focus: request.args?.attachPending != true)
         case .sessionSplitClose:
             return actions.closeSessionSplit(request.target, window: request.args?.window)
+        case .sessionSplitClosePane:
+            guard let paneID = request.args?.paneID?.trimmedOrNil else {
+                return ControlResponse(ok: false, error: "session.split.close.pane requires --pane-id")
+            }
+            return actions.closeSessionPane(request.target, window: request.args?.window, paneID: paneID)
         case .sessionSwap:
             return await actions.swapSessionPanes(request.target, window: request.args?.window)
         case .sessionLead:
@@ -554,7 +567,7 @@ public struct ControlDispatcher {
         case .sessionOverlayOpen, .sessionOverlayClose, .sessionOverlayResize, .sessionOverlayReload,
              .sessionOverlayNavigate, .sessionOverlayResult, .sessionOverlaySubmit, .sessionOverlayCopy,
              .sessionOverlayText, .sessionOverlayHide, .sessionOverlayShow, .sessionOverlayToggle:
-            return dispatchSessionOverlayCommand(request)
+            return await dispatchSessionOverlayCommand(request)
         case .sessionBackground:
             return dispatchSessionBackground(request)
         case .sessionText:
@@ -837,5 +850,17 @@ public struct ControlDispatcher {
         default:
             preconditionFailure("unexpected window command: \(request.cmd.rawValue)")
         }
+    }
+}
+
+extension ControlDispatcher {
+    private func dispatchAction(_ request: ControlRequest) -> ControlResponse {
+        guard let name = request.args?.name, let action = Action(rawValue: name) else {
+            return ControlResponse(ok: false, error: "unknown action: \(request.args?.name ?? "")")
+        }
+        guard request.target == nil, request.args == ControlArgs(name: name) else {
+            return ControlResponse(ok: false, error: "action.run takes only a name and acts on the current UI")
+        }
+        return actions.runAction(action)
     }
 }

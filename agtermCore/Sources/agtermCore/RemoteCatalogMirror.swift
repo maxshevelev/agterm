@@ -47,6 +47,7 @@ public final class RemoteCatalogMirror {
     /// SplitClaim is a split this Mac added, by the revision its reply reached and, once listed, its pane.
     private struct SplitClaim {
         let rev: Int?
+        var focuses: Bool
         var split: UUID?
     }
 
@@ -98,6 +99,7 @@ public final class RemoteCatalogMirror {
     private var pendingSelection: (id: UUID, from: UUID?, recordsHistory: Bool)?
     private var populated = false
     private var pendingCollapse: Set<UUID> = []
+    private var pendingWorkspace: (id: UUID, asked: WorkspaceChoice)?
     private var windowViewApplied = false
     /// openClaim is set for a window the user just opened: the rows of its first snapshot take the lead.
     private var openClaim: Bool
@@ -109,6 +111,11 @@ public final class RemoteCatalogMirror {
     private var pendingSplitClaims: [UUID: SplitClaim] = [:]
     /// pendingPaneClaims are the panes of rows this Mac claimed that could not attach yet, by row, until each can.
     private var pendingPaneClaims: [UUID: Set<UUID>] = [:]
+    /// goneSince is when the catalog stopped listing each session that a review of this window is on.
+    private var goneSince: [UUID: Date] = [:]
+    /// asked are the absences the ping on its way is about.
+    private var asked: [UUID: Date]?
+    var now: @MainActor () -> Date = { Date() }
 
     public init(host: String, store: AppStore, effects: any RemoteCatalogEffects, viewState: RemoteWindowViewState,
                 pool: SshConnectionPool? = nil, originWindow: UUID? = nil, claimOnOpen: Bool = false) {
@@ -151,8 +158,8 @@ public final class RemoteCatalogMirror {
         return nil
     }
 
-    /// selectedSessionID is the window's selection, the baseline a created row is selected against.
-    var selectedSessionID: UUID? { store?.selectedSessionID }
+    /// workspaceChoice is the window's selection and target, the baseline a created row or workspace is judged against.
+    var workspaceChoice: WorkspaceChoice? { store?.workspaceChoice }
 
     /// ownsFlags is whether the server keeps flag and tint. One predating them sends no workspace tint, and its
     /// window keeps both on this Mac; a server always keeps a workspace, so its catalog tells which.
@@ -190,6 +197,22 @@ public final class RemoteCatalogMirror {
             return
         }
         effects?.catalogWorkspaceCollapsed(id)
+    }
+
+    /// adoptWhenShown makes workspace `id`, created for this window, its current one, now or once the catalog brings it.
+    func adoptWhenShown(_ id: UUID, since asked: WorkspaceChoice) {
+        pendingWorkspace = (id, asked)
+        guard shows(workspace: id) else { return }
+        adoptPendingWorkspace()
+        effects?.catalogViewStateChanged()
+    }
+
+    func shows(workspace id: UUID) -> Bool { store?.workspaces.contains { $0.id == id } == true }
+
+    private func adoptPendingWorkspace() {
+        guard let pending = pendingWorkspace, shows(workspace: pending.id) else { return }
+        pendingWorkspace = nil
+        store?.adoptCreatedWorkspace(pending.id, since: pending.asked)
     }
 
     /// selectWhenShown selects row `id` once the catalog brings it, unless the selection has moved from `baseline`,
@@ -231,11 +254,11 @@ public final class RemoteCatalogMirror {
         if !ready.isEmpty { store.claimCatalogLead(row, panes: ready, host: host, effects: effects) }
     }
 
-    /// claimSplitWhenShown focuses the split this Mac added to row `id`, and takes its lead on a Mac origin, now or
+    /// claimSplitWhenShown focuses the split this Mac added to row `id` unless `focuses` is false, and takes its lead on a Mac origin, now or
     /// once the catalog lists it running, which comes after a held first listing while its daemon starts; the row's
     /// primary keeps whoever leads it.
-    func claimSplitWhenShown(_ id: UUID, rev: Int? = nil) {
-        pendingSplitClaims[id] = SplitClaim(rev: rev)
+    func claimSplitWhenShown(_ id: UUID, rev: Int? = nil, focuses: Bool = true) {
+        pendingSplitClaims[id] = SplitClaim(rev: rev, focuses: focuses)
         claimPendingSplit(id)
     }
 
@@ -243,19 +266,22 @@ public final class RemoteCatalogMirror {
         guard var claim = pendingSplitClaims[id], let catalog, let entry = catalog.session(id) else { return }
         let split = entry.panes.dropFirst().first
         // closed before it ran: the next split there is someone else's
-        let listed = claim.split != nil || claim.rev.map { catalog.rev >= $0 } == true
-        if split == nil ? listed : claim.split.map({ $0 != split?.identity }) == true {
+        let reached = claim.rev.map { catalog.rev >= $0 } == true
+        if split == nil ? claim.split != nil || reached : claim.split.map({ $0 != split?.identity }) == true {
             pendingSplitClaims[id] = nil
             return
         }
         guard let split else { return }
         claim.split = split.identity
+        // the server lists a new split one change before it shows it; one still hidden at the reply's revision was
+        // hidden again, and showing it later keeps the focus where it is
+        if reached, !entry.fields.shown { claim.focuses = false }
         pendingSplitClaims[id] = claim
         guard let store, let effects, let row = store.session(withID: id), row.hasSplit, !row.ended,
-              split.identity == row.splitPaneIdentity, split.held != true else { return }
+              split.identity == row.splitPaneIdentity, split.held != true, row.isSplit || !claim.focuses else { return }
         pendingSplitClaims[id] = nil
         if originIsMac { store.claimCatalogLead(row, panes: [split], host: host, effects: effects) }
-        guard row.isSplit else { return }
+        guard claim.focuses else { return }
         row.splitFocused = true
         effects.catalogFocusSplit(row)
     }
@@ -265,6 +291,7 @@ public final class RemoteCatalogMirror {
         pendingClaims.removeAll()
         pendingSplitClaims.removeAll()
         pendingPaneClaims.removeAll()
+        (goneSince, asked) = ([:], nil)
         guard !isRefused else { return }
         needsSnapshot = false
         chunks = CatalogChunks()
@@ -275,7 +302,29 @@ public final class RemoteCatalogMirror {
     /// connectionLost keeps the last rows and screens and shows Disconnected; nothing is queued for the server.
     public func connectionLost(_ reason: String) {
         guard !isRefused else { return }
+        asked = nil
         setState(.disconnected(reason))
+    }
+
+    /// closeTime is longer than a close on the host can still be undone, with the time its undo takes to be sent here.
+    static let closeTime = AppStore.pendingCloseGraceInterval + 2
+
+    /// closeQuestion is a ping to send once a session with an open review has been gone for longer than its close can be
+    /// undone. The reviews end at the answer, since an undo sent before it is applied by then.
+    func closeQuestion() -> CatalogFrame? {
+        guard state == .connected, !needsSnapshot, asked == nil else { return nil }
+        let due = goneSince.filter { now().timeIntervalSince($0.value) > Self.closeTime }
+        guard !due.isEmpty else { return nil }
+        asked = due
+        return .ping
+    }
+
+    private func endAskedReviews() {
+        guard let asked else { return }
+        self.asked = nil
+        let closed = asked.filter { goneSince[$0.key] == $0.value }.keys
+        closed.forEach { goneSince[$0] = nil }
+        store?.cancelReviews(ofSessions: Set(closed))
     }
 
     /// receive takes one stream frame and returns what to send back.
@@ -309,7 +358,8 @@ public final class RemoteCatalogMirror {
                 onCatalogMoved?(false)
             }
         case .ping: return .ack
-        case .ack, .windows, .window: break
+        case .ack: endAskedReviews()
+        case .windows, .window: break
         }
         return nil
     }
@@ -338,7 +388,6 @@ public final class RemoteCatalogMirror {
         }
         catalog = snapshot
         needsSnapshot = false
-        store?.catalogMirrored = true
         claimingAll = openClaim && originIsMac
         openClaim = false
         // the first snapshot only: a resnapshot or a reattached row never takes back a lead saved before the open
@@ -352,6 +401,12 @@ public final class RemoteCatalogMirror {
         if !windowViewApplied, let store {
             windowViewApplied = true
             viewState.applyWindow(to: store, parked: parkedFlags)
+            store.catalogMirrored = true
+            // the prune requested a save while only the panel could be written
+            if store.catalogDetachedSessions != Set(viewState.detachedSessions)
+                || store.catalogDetachedWorkspaces != Set(viewState.detachedWorkspaces) {
+                effects?.catalogViewStateChanged()
+            }
         }
         setState(.connected)
         onCatalogMoved?(true)
@@ -400,7 +455,9 @@ public final class RemoteCatalogMirror {
         collapsed.formUnion(pendingCollapse)
         pendingCollapse.subtract(shown.map(\.id))
         let flaggedOrder = store.flaggedOrder
-        let filtering = store.focusEnabled
+        let filtering = store.focusEnabled, marked = store.focusedWorkspaceIDs
+        let gone = store.cancelReviews(goneFrom: catalog), time = now()
+        goneSince = Dictionary(uniqueKeysWithValues: gone.map { ($0, goneSince[$0] ?? time) })
         store.prepareCatalogWorkspaces(shown, collapsed: collapsed) { removed in
             effects.catalogRowRemoved(removed)
         }
@@ -411,7 +468,7 @@ public final class RemoteCatalogMirror {
         }
         defer {
             store.finishCatalogWorkspaces(shown)
-            if store.focusEnabled != filtering { effects.catalogViewStateChanged() }
+            if store.focusEnabled != filtering || store.focusedWorkspaceIDs != marked { effects.catalogViewStateChanged() }
         }
         let context = CatalogRowContext(host: host, protocolVersion: catalog.versions.protocolVersion, effects: effects,
                                         headless: !originIsMac)
@@ -447,6 +504,7 @@ public final class RemoteCatalogMirror {
             if store.selectedSessionID == pending.from { store.followSession(pending.id, recordsHistory: pending.recordsHistory) }
         }
         selectRow(keepingNil: keepingNil)
+        adoptPendingWorkspace()
         populated = populated || store.workspaces.contains { !$0.sessions.isEmpty }
         // a pane the catalog dropped gives its channel back; the attaches above leased the ones it lists
         let sessions = shown.flatMap(\.sessions)

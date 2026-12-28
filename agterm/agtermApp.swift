@@ -115,10 +115,13 @@ struct agtermApp: App {
         // the pacer exists before the library so the model can discard the key of a pane it removes before
         // that pane's window ever mounts; the registry that routes grants comes after
         let pacer = SpawnPacer()
+        // the library puts open reviews back on the sessions it loads
+        ReviewRegistry.shared.load(from: stateDirectory.appendingPathComponent("reviews", isDirectory: true))
         let restored = agtermApp.restoredRuntime(stateDirectory: stateDirectory, pacer: pacer,
                                                  flaggedLayout: launchSettings.effectiveFlaggedViewLayout)
         spawnRegistry = SpawnRegistry(pacer: pacer)
         let library = restored.library
+        library.adoptReviews()
         zmxForegroundResolver = restored.foregroundResolver
         launchContext = restored.spawnContext
         _library = State(initialValue: library)
@@ -332,10 +335,11 @@ struct agtermApp: App {
                         }
                         PaneLead.awaitsDaemon = { [weak server = controlServer, library] view, waits in
                             Self.remotePaneAwaitsDaemon(view, waits: waits, library: library, attach: server)
+                            if waits, let session = view.session ?? view.scratchOwner { server?.settleWaitingPanes(of: session.id) }
                         }
                         PaneLead.waitToReconnect = { [weak server = controlServer, library] view, cover, reclaim in
                             guard let session = view.session, let store = library.store(holdingSession: session.id) else { return }
-                            Self.remotePaneStopped(view, store: store, sessionID: session.id, library: library, attach: server)
+                            Self.remotePaneStopped(view, store: store, sessionID: session.id, attach: server)
                             server?.waitToReconnect(view, cover: cover, reclaim: reclaim)
                         }
                         // drive the Dock badge (via UNUserNotifications) from the app-wide unseen total — the
@@ -555,7 +559,7 @@ struct agtermApp: App {
         let sessionID = session.id
         view.onExit = { [weak view] in
             guard let view else { return }
-            Self.handlePaneExit(view, store: store, sessionID: sessionID, library: services.library)
+            Self.handlePaneExit(view, store: store, sessionID: sessionID)
         }
         view.onFocusChange = { [weak view] focused in
             guard let splitFocused = Self.focusedSplitState(focused, surface: view) else { return }
@@ -591,6 +595,9 @@ struct agtermApp: App {
         if session.remoteHost != nil, let pane = view.isSplitPane ? session.splitPaneIdentity : session.paneIdentity {
             RemoteEndBook.shared.clear(pane: pane)
         }
+        if session.remoteHost != nil {
+            view.onRealized = { DispatchQueue.main.async { store.applyMissedHide(forSession: sessionID) } }
+        }
         view.onExitHeld = { [weak view] in
             guard let view else { return }
             // the wrapper is gone, so no key can end a wait; a replaced surface's late exit is not this pane's
@@ -599,7 +606,7 @@ struct agtermApp: App {
                 RemoteReconnectBook.shared.cancel(pane: pane)
                 store.clearProgress(token: view.paneToken, reason: .exited)
             }
-            Self.remotePaneStopped(view, store: store, sessionID: sessionID, library: services.library,
+            Self.remotePaneStopped(view, store: store, sessionID: sessionID,
                                    attach: services.actions.remoteAttacher as? RemoteAttachLines)
             PaneLead.heldExit?(view)
         }
@@ -654,7 +661,7 @@ struct agtermApp: App {
     /// passes with both slots live — tearing down the fresh right pane, stranding the session on the dead left.
     @MainActor
     static func handlePaneExit(_ view: GhosttySurfaceView, store: AppStore, sessionID: UUID,
-                               library: WindowLibrary, alreadyFinalized: UUID? = nil) {
+                               alreadyFinalized: UUID? = nil) {
         guard let session = store.session(withID: sessionID), session.surface === view || session.splitSurface === view else { return }
         let selectedBefore = store.selectedSessionID
         // the catalog owns a remote window's panes: an exit here attaches again, or keeps an ended row's screen
@@ -668,24 +675,12 @@ struct agtermApp: App {
         } else {
             // the daemon's leader is read before the respawn replaces it, so its successor can be told apart
             let publishRespawn = view.backedByZmx ? view.zmxSessionName.flatMap { PaneLead.ownerRespawn?(sessionID, $0) } : nil
-            // makeSplitSurface omits onFontSizeChange, but a promoted survivor is the sole pane and must persist
-            // its own cmd +/-. a respawned parent gets a fresh primary surface, which wires its own.
-            let outcome = store.closePrimaryPane(sessionID, alreadyFinalized: alreadyFinalized)
-            if outcome == .respawned { publishRespawn?() }
-            if outcome == .promoted {
-                // a split promoted with no surface gets a primary view from the factory, which wires its own
-                (store.session(withID: sessionID)?.surface as? GhosttySurfaceView)?.onFontSizeChange = { store.setFontSize(sessionID, $0) }
-                // the same "session survived ⇒ its split was promoted" test, for a dashboard holding this
-                // session by `<id>:right`. synchronous, so it lands before the reconcile onChange prunes the
-                // cell; this is the only place that can tell promotion from the split's own shell exiting.
-                library.windowID(for: store)
-                    .flatMap { DashboardControllerRegistry.shared.controller(for: $0) }?
-                    .promoteSplitMember(session: sessionID)
-            }
+            if store.closePrimaryPane(sessionID, alreadyFinalized: alreadyFinalized) == .respawned { publishRespawn?() }
         }
         // refocus the selected session's survivor, or the session reselected to: a background session's exit
         // leaves the keys where they are. The collapse/switch re-hosts the target, hence `refocus`'s retry.
-        guard selectedBefore == sessionID || store.selectedSessionID != selectedBefore, let active = store.activeSession else { return }
+        guard selectedBefore == sessionID || store.selectedSessionID != selectedBefore, let active = store.activeSession,
+              GhosttySurfaceView.actions?.exitLeavesKeyboard(active, in: store) != true else { return }
         HtmlOverlayRegistry.shared.refocus(active)
     }
 
@@ -728,6 +723,8 @@ struct agtermApp: App {
             session.searchActive = true
             session.searchSurface = view
             if let needle, !needle.isEmpty { session.searchNeedle = needle }
+            if store.selectedSessionID == sessionID { actions.supersedePaneFocus(for: session) }
+            if actions.store?.activeSession === session { actions.activeFocusGeneration += 1 }
         }
         view.onSearchEnd = {
             guard let session = store.session(withID: sessionID) else { return }
@@ -747,6 +744,8 @@ struct agtermApp: App {
             // terminal zoom owns focus above the deck and zoom-enter ends an open search; this END lands a tick
             // later, so refocusing would steal first responder back from the zoomed terminal.
             guard windowID.flatMap({ TerminalZoomRegistry.shared.controller(for: $0) })?.target == nil else { return }
+            // the dashboard ends an open search the same way and keeps the keyboard for its grid.
+            guard windowID.flatMap({ DashboardControllerRegistry.shared.controller(for: $0) })?.isOpen != true else { return }
             // a control picker is the topmost modal: `session.search --to close` stays valid cleanup while one
             // is pending, but its async END must not return focus behind it.
             guard PickRegistry.shared.controller(for: windowID)?.modalPending != true else { return }

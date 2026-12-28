@@ -5,6 +5,7 @@ import Foundation
 /// platform-specific side effects.
 @MainActor
 public protocol ControlActions {
+    func runAction(_ action: Action) -> ControlResponse
     func controlTree(window: String?) -> ControlResponse
     func readEvents(_ options: ControlEventReadOptions) -> ControlResponse
     func createSession(_ options: ControlSessionCreateOptions) -> ControlResponse
@@ -56,6 +57,8 @@ public protocol ControlActions {
     func createWorkspace(window: String?, name: String?, collapsed: Bool) -> ControlResponse
     /// createWorkspace with a creation tint; the default keeps tintless hosts working and refuses a tint.
     func createWorkspace(window: String?, name: String?, collapsed: Bool, tint: SidebarTint?) -> ControlResponse
+    /// createWorkspace beside an anchor workspace; the default keeps hosts without placement working and refuses an anchor.
+    func createWorkspace(_ options: ControlWorkspaceCreateOptions) -> ControlResponse
     func selectWorkspace(_ target: String?, window: String?) -> ControlResponse
     /// Step the placement store's CURRENT workspace one place through the sidebar's visible order, selecting
     /// the destination's first session when it has one — an EMPTY destination becomes current with the
@@ -114,9 +117,13 @@ public protocol ControlActions {
     /// Axis-aware entry point. Its default delegates to the original method so an existing conformer does
     /// not have to implement the new requirement until it needs axis support.
     func splitSession(_ target: String?, window: String?, mode: String?, axis: SplitAxis?) -> ControlResponse
+    /// splitSession with `focus` false leaves this host's focused pane alone, for a split another Mac changes.
+    func splitSession(_ target: String?, window: String?, mode: String?, axis: SplitAxis?, focus: Bool) -> ControlResponse
     /// Tear the split pane down rather than hide it, the write side `splitSession`'s `on|off|toggle` cannot
     /// express: the surface dies and `hasSplit`/`splitRatio`/`splitFocused` go nil in `tree`.
     func closeSessionSplit(_ target: String?, window: String?) -> ControlResponse
+    /// closeSessionPane closes the pane `paneID` names while the session has two, the other one staying as its only pane.
+    func closeSessionPane(_ target: String?, window: String?, paneID: String) -> ControlResponse
     /// Exchange the two live pane roles. The default below keeps existing hosts source-compatible and
     /// reports that the optional operation is unsupported.
     func swapSessionPanes(_ target: String?, window: String?) async -> ControlResponse
@@ -229,9 +236,21 @@ public protocol ControlActions {
     /// goSessionOverlayFiles moves the diff page in the addressed slot to a file, or a markdown page to a heading, named
     /// by its number from 1 or its path or text as the page shows it, and answers `N of M: path`.
     func goSessionOverlayFiles(_ target: String?, window: String?, pane: OverlayPane?, to: String) async -> ControlResponse
+    /// openReview reads the files `options` names and shows them as a review over the session or one pane.
+    func openReview(_ target: String?, window: String?, options: ControlReviewOpenOptions) async -> ControlResponse
+    /// endReview ends review `id` for a command, a submit with `answers` once the screen showing it handed over what it still holds.
+    func endReview(_ id: UUID, outcome: ReviewOutcome, with answers: ReviewAnswers?) async -> ReviewFailure?
+    /// moveReview shows review `id` over session `target`, its own one to bring it back.
+    func moveReview(_ id: UUID, to target: String) async -> ReviewFailure?
+    /// putReviewAside marks review `id` as one for later and brings it back to its own session.
+    func putReviewAside(_ id: UUID) async -> ReviewFailure?
+    /// remoteReviews are the reviews shown here that another host keeps.
+    var remoteReviews: Set<UUID> { get }
+    /// runRemoteReview runs `request` about review `id` on the host that keeps it.
+    func runRemoteReview(_ request: ControlRequest, id: UUID) async -> ControlResponse
     func openSessionOverlay(_ target: String?, window: String?,
                             options: ControlSessionOverlayOpenOptions) -> ControlResponse
-    func closeSessionOverlay(_ target: String?, window: String?, pane: OverlayPane?) -> ControlResponse
+    func closeSessionOverlay(_ target: String?, window: String?, pane: OverlayPane?) async -> ControlResponse
     func resizeSessionOverlay(_ target: String?, window: String?, sizePercent: Int?) -> ControlResponse
     /// resizeSessionOverlay with `points` re-sizes from `sizePercent` with exactly those axes, or alone changes only them.
     func resizeSessionOverlay(_ target: String?, window: String?, sizePercent: Int?,

@@ -853,7 +853,8 @@ An agent running in a split or scratch pane sets `--pane` so its block survives 
 another pane and the user's attention navigation lands on the RIGHT pane — the split, or a hidden scratch,
 not the main pane. For `blocked` or `completed`, auto-follow and GUI selection through attention-nav
 (⌃⌥↑/⌃⌥↓), plain session nav, the command palettes, a sidebar row, or a Dock-menu session row reveal and
-focus the tagged pane. An `active` tag is informational and preserves the current pane. The socket
+focus the tagged pane, except that a plain visit to a hidden split keeps the pane the user chose after that
+status. An `active` tag is informational and preserves the current pane. The socket
 `session go --to next-attention` only steps the selection; it does not move focus into the pane.
 Without `--pane` the status is treated as coming from the main (`left`) pane, so a block set from the split
 can be wiped by typing in the main pane and the reveal lands on the wrong surface.
@@ -1306,7 +1307,9 @@ agtermctl keymap list --json \
 Find every chord already in use before picking one for a new binding. All FOUR sources matter: a custom
 command's shortcut and a built-in's `alternates` are delivered by the key monitor rather than a menu item,
 so they can never show up under `menu`. Miss one and a new `map` line on the same chord makes the next
-reload drop that binding. A shortcut holding alternatives is one `|`-joined string, so split it.
+reload drop that binding. The Ctrl-1 and Ctrl-2 fallbacks listed under `focus_left_pane` and
+`focus_right_pane` are the exception: a new line takes the key instead (reference.md, "keymap.conf format").
+A shortcut holding alternatives is one `|`-joined string, so split it.
 
 ```bash
 agtermctl keymap list --json | jq -r '

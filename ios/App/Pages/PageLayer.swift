@@ -43,12 +43,16 @@ struct PageBar {
 
     @ViewBuilder var title: some View {
         if let page = covering {
+            // a narrow bar shows a secure address as Safari does, by its host; plain http keeps its scheme as the warning
+            let source = Text(page.overlay.identity.replacing(/^https:\/\//, with: "")).lineLimit(1).truncationMode(.middle)
+                .accessibilityIdentifier("page-identity")
             VStack(spacing: 0) {
-                // a narrow title shows a secure address as Safari does, by its host; plain http keeps its scheme as the warning
-                Text(page.overlay.identity.replacing(/^https:\/\//, with: "")).font(.headline).lineLimit(1).truncationMode(.middle)
-                    .accessibilityIdentifier("page-identity")
+                // the page writes its own title, so a source outside the local network stays under it to say whose page it is
                 if let title = page.overlay.current?.title, !title.isEmpty {
-                    Text(title).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                    Text(title).font(.headline).lineLimit(1)
+                    if !page.overlay.isLocalSite { source.font(.caption2).foregroundStyle(.secondary) }
+                } else {
+                    source.font(.headline)
                 }
             }
         }
@@ -56,7 +60,7 @@ struct PageBar {
 
     var close: some View {
         Button { if let page = covering { pages.close(page) } } label: { Image(systemName: "xmark") }
-            .accessibilityLabel("Close page")
+            .accessibilityLabel(covering?.overlay.source.reviewID == nil ? "Close page" : "Cancel review")
             .disabled(!interactive)
             .accessibilityIdentifier("page-close")
     }
@@ -180,6 +184,10 @@ private struct PageContent: View {
             .allowsHitTesting(false)
             if let error = overlay.loadError {
                 Text(error).font(.footnote).multilineTextAlignment(.center).textSelection(.enabled)
+            }
+            // the bar that asks and answers is part of the page, which is not there
+            if let review = page.view?.reviewPage?.strip.status, let said = review.alert?.label ?? review.problem {
+                Text(said).font(.footnote.bold()).multilineTextAlignment(.center)
             }
             if !overlay.loadFailurePinned {
                 Button("Reload") { if let reload { reload() } else { pages.reload(page) } }.disabled(!interactive || !loads)

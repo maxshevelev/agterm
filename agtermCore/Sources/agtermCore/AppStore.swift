@@ -43,7 +43,7 @@ public enum WorkspaceNavigation: Sendable { case next, previous }
 
 /// What one workspace step landed on. The indicator is the selected session's, captured BEFORE an
 /// `autoReset` status cleared, which is what lets the GUI route pane reveal exactly as session nav does
-/// (`AppActions.revealActiveBlockedPane`); nil for an empty workspace.
+/// (`AppActions.revealActiveBlockedPane`); nil for an empty workspace or when `selectSession` returns none.
 public struct WorkspaceStep: Sendable {
     public let workspaceID: UUID
     public let indicator: AgentIndicator?
@@ -203,7 +203,7 @@ public final class AppStore {
     @ObservationIgnored let persistence: PersistenceStore
     /// catalogOperations is the operation table of the catalog this store serves, written in every save; nil before its first operation.
     @ObservationIgnored public var catalogOperations: CatalogOperationTable?
-    /// catalogMirrored is set once a remote window's store holds its first catalog; until then its saved view state is kept.
+    /// catalogMirrored is set once a remote window's store holds its first catalog and its saved view; until then that saved view is kept.
     @ObservationIgnored public internal(set) var catalogMirrored = false
     /// catalogState is a remote window's connection to its server, nil for a local window. Observed: the window
     /// strip draws it.
@@ -229,7 +229,8 @@ public final class AppStore {
     @ObservationIgnored public internal(set) var snapshotUnsaved = false
     @ObservationIgnored let recentClosedStore: RecentClosedStore?
     @ObservationIgnored var recentClosedDidChange: (() -> Void)?
-    @ObservationIgnored var recentClosedWindow: UUID?
+    /// windowID is the window whose tree this is, nil outside a window library.
+    @ObservationIgnored public internal(set) var windowID: UUID?
     @ObservationIgnored let controlEventSink: ((ControlEventDraft) -> Void)?
     /// The settled selected-pane identity per session that `pane.focused` diffs against.
     @ObservationIgnored var paneFocusBaseline: [UUID: UUID] = [:]
@@ -253,8 +254,14 @@ public final class AppStore {
     @ObservationIgnored public var onRemoteRowVisibility: ((Session, Bool) -> Void)?
     /// onRemoteRowPromoted is told when an attached session's companion row becomes top-level, by any path.
     @ObservationIgnored public var onRemoteRowPromoted: ((Session) -> Void)?
+    /// onRemotePanesMoved is told a row whose panes a layout or a remote window's catalog just moved. It runs before a
+    /// view redraws, while the view that had the keyboard is still its window's first responder.
+    @ObservationIgnored public var onRemotePanesMoved: ((Session) -> Void)?
     /// onOriginFrame sends a frame to an attached session's origin; false when the origin does not take it.
     @ObservationIgnored public var onOriginFrame: ((UUID, PresentationFrame.Body) -> Bool)?
+    /// onReviewRoom is told an attached session has room for a review it refused, which its host offers again only after a
+    /// lead report.
+    @ObservationIgnored public var onReviewRoom: ((UUID) -> Void)?
     /// onReplicaPageChanged is told the local id of a page shown for an origin whose reported state changed.
     @ObservationIgnored public var onReplicaPageChanged: ((UUID) -> Void)?
     @ObservationIgnored var remoteTextWaits: [RemoteTextWait: CheckedContinuation<RemoteTextOutcome, Never>] = [:]
@@ -263,6 +270,9 @@ public final class AppStore {
     @ObservationIgnored let paneFinalizer: (([UUID]) -> Void)?
     /// heldElsewhere reports what the library's other windows hold of this one's panes; nil outside a library.
     @ObservationIgnored var heldElsewhere: (() -> HeldElsewhere)?
+    /// onSplitPromoted is told the session whose split pane took the primary slot, by any path. It runs before a view
+    /// can redraw: afterwards a promotion looks the same as the split's own end.
+    @ObservationIgnored var onSplitPromoted: ((UUID) -> Void)?
     /// daemonProbe reports a pane's Live daemon from the kernel. The app sets it only for a Live launch, and the server
     /// from its process table; without it no completion is saved, and on the app a pane with no realized surface takes
     /// no mail and a hidden split dies with the primary.
@@ -423,7 +433,8 @@ public final class AppStore {
         "workspace \(namedWorkspaces.count + 1)"
     }
 
-    /// Creates a workspace and appends it. With `revealNewWorkspace` (the default) and the filter ON, the new
+    /// Creates a workspace, last unless `index` places it among the named ones.
+    /// With `revealNewWorkspace` (the default) and the filter ON, the new
     /// workspace JOINS the marked set so it is immediately visible — the auto-reveal contract, like
     /// `addSession`; widening rather than clearing keeps the rest filtered. `false` leaves the filter
     /// untouched: a background `session.new --no-select` create must not widen the view. `collapsed: true`
@@ -433,10 +444,10 @@ public final class AppStore {
     /// false leaves the target where it is. `ensureWorkspace(named:revealNewWorkspace:)` forwards both.
     @discardableResult
     public func addWorkspace(name: String, collapsed: Bool = false, revealNewWorkspace: Bool = true,
-                             tint: SidebarTint? = nil) -> Workspace {
+                             tint: SidebarTint? = nil, at index: Int? = nil) -> Workspace {
         // the name feeds {AGT_WORKSPACE_NAME}; see TerminalText.
         let workspace = Workspace(name: TerminalText.sanitized(name), isExpanded: !collapsed, tint: tint)
-        workspaces.insert(workspace, at: namedEndIndex)
+        workspaces.insert(workspace, at: max(0, min(index ?? namedEndIndex, namedEndIndex)))
         if revealNewWorkspace {
             revealNewFocusMember(workspace.id)
             freshWorkspaceID = workspace.id
@@ -512,12 +523,15 @@ public final class AppStore {
     /// (debounced) rather than waiting for the next structural mutation, and clears the visited session's
     /// unseen badge. An `autoReset` indicator (the one-time `completed` flash) must not persist once you leave
     /// it, so it resets to idle on the session moved to here, and `selectedSessionID`'s observer resets the one
-    /// moved from; a non-`autoReset` one (active/blocked) is untouched. Returns the destination's pre-reset indicator to reveal its tagged pane.
+    /// moved from; a non-`autoReset` one (active/blocked) is untouched. Returns the destination's pre-reset indicator to reveal its tagged pane,
+    /// nil when that pane is another host's with no counterpart here.
     @discardableResult
     public func selectSession(_ sessionID: UUID?, sidebarSelection selectionIDs: [UUID]? = nil,
                               recordsHistory: Bool = true) -> AgentIndicator? {
         if let sessionID, session(withID: sessionID) == nil { return nil }
-        let destinationIndicator = sessionID.flatMap { session(withID: $0)?.agentIndicator }
+        // read before the reset below, which forgets that the pane is unknown
+        let destination = sessionID.flatMap { session(withID: $0) }
+        let destinationIndicator = destination?.remotePresentation?.statusOwnerUnknown == true ? nil : destination?.agentIndicator
         let previous = selectedSessionID
         if recordsHistory, let sessionID { navigationHistory.record(to: sessionID, from: previous) }
         selectedSessionID = sessionID
@@ -536,7 +550,7 @@ public final class AppStore {
 
     /// Reset a session's indicator to idle when marked `autoReset`; no-op for nil, unknown, or non-autoReset.
     private func clearAutoResetIndicator(_ id: UUID?) {
-        guard let id, let session = session(withID: id), session.agentIndicator.autoReset else { return }
+        guard let id, let session = session(withID: id), session.reportedIndicator.autoReset else { return }
         clearStatus(id, reason: .select)
     }
 

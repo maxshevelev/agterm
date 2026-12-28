@@ -4,17 +4,17 @@ description: >
   Drive agterm via agtermctl:
   manage/move/snooze sessions, companions, workspaces, top-level sessions; checked close; split panes; toggle scratch; run/hide/show overlays;
   read exit status; show HTML/file drops, URLs/dev servers in overlays/page rows, read page HTML;
-  post a HUD/caption/notification/sidebar activity line/progress bar/HTML panel; message panes; show a picker/question/input dialog; show images/markdown/code/JSONL/PDF; type
+  post a HUD/caption/notification/sidebar activity line/progress bar/HTML panel; message panes; show a picker/question/input; get a file/diff reviewed; show images/markdown/code/JSONL/PDF; type
   into a pane by id or a page/question field, restart a pane, copy selection, set clipboard, paste files/images, search scrollback; manage windows/font size/
   theme; reload/edit keymap/event hooks/agterm-scoped ghostty config; run a custom command/file renderer; read
   a closed window's screen; subscribe to status/lifecycle/selection/
   pane/tree/launch events; wait on agent status.
   Covers addressing, session links, AGTERM_* variables,
-  other Macs' sessions/windows, agterm-server hosts, iPhone pairing, cookbook recipes, version/upgrades, troubleshooting,
+  other Macs' sessions/windows, agterm-server hosts, iPhone pairing, cookbook recipes, upgrades, troubleshooting,
   bug/feature reports.
 when_to_use: >
   Trigger on: agterm, agtermctl, AGTERM_SESSION_ID, and, from inside a session, plain requests such as
-  split the pane, print a link that jumps to a session, use my own renderer or viewer for clicked files, close the overlay, hide the overlay for a moment, show a message over the session, show a question dialog, agtermctl ask,
+  split the pane, print a link that jumps to a session, use my own renderer or viewer for clicked files, close the overlay, hide the overlay for a moment, show a message over the session, show a question dialog, agtermctl ask, let me review or annotate this plan, document, diff or HTML page, ask me several questions about a document,
   ask the user to type a value or a message, let the user pick one or several items from a list,
   show an image inline, show this markdown file rendered, show this PDF, show this source file or log at a line, show me the diff of a file or the changes as links, tail or follow this log file, search the log or text page in the overlay, wrap long lines in the text or log page, show a JSONL file or expand its records, show this HTML page or artifact, make an HTML page or explainer for this and show
   it, make a page that switches sessions or returns a choice, make a page that takes dropped or pasted files, preview the report you generated, show this URL or the running dev server, keep me logged in to a page shown in an overlay, put a session outside any workspace, make a top-level session, search the scrollback, flag every session in a workspace, snooze or park a session or companion for a while, unsnooze it, tint a session or workspace row a color, show status or activity under a session in the sidebar, show only some sessions in the sidebar or switch between my own sidebar views, show a panel at the bottom of the sidebar, keep my usage limits in view, make a companion session, keep a related program next to a session, duplicate this session with its programs as a companion, make this session a companion, move a companion or a session with its companions under another session, open a sub-session under this one, fold a session's companions, show a page as a companion of this session, open a page as its own session row in the sidebar, run my custom command, send a message to the other pane or another agent, read my messages, type dictated text into the page field or question I am looking at, wait for a message, tell me when the selected session changes, wait until that worker session finishes, watch a build's progress, show a progress bar for my job or hook in the sidebar, bring back the session I just closed, attach a session from another Mac, attach a remote session with all its companions, start a new session on another Mac or server, list the hosts in remotes.conf or which one is this Mac, open a remote window for my Linux server, run sessions on a Linux host with agterm-server, watch events or wait for a session on the agterm-server host, install agterm-server on a Linux host, pair my iPhone with this Mac or server, list or remove paired phones, why my iPhone got or missed an alert, detach or reattach a remote session, copy this to the clipboard, paste a screenshot into Claude Code in a remote session, was agterm upgraded under the running app, check for an agterm update, upgrade agterm without losing sessions, check my keymap.conf for errors before reload, what recipes are there,
@@ -133,7 +133,8 @@ the read side of `browser links`), `sidebarFlaggedLayout` (`flat`, `plain` or `t
 the read side of `sidebar flagged-layout`), `sidebarDensity` (`default` or `compact`, app-wide — the read side of
 `sidebar density`), `sidebarWorkspaceWeight` (`light`, `regular`, `medium`, `semibold` or `bold`, app-wide — the
 read side of `sidebar workspace-weight`), `flaggedOrder` (the window's flagged session ids in the flat list's
-saved order — the read side of `session flag move`, omitted when nothing is flagged), `sidebarWidth` (the sidebar divider position in
+saved order — the read side of `session flag move`, omitted when nothing is flagged), `sidebarSelection` (the ids of the sessions selected in the
+sidebar, in sidebar order; normally one, several for a multi-selection), `sidebarWidth` (the sidebar divider position in
 points — the read side of `sidebar width`, on `tree` only), `sidebarPanel` (the window's sidebar panel, omitted
 with none), `workspaceFilter`, `quickVisible` (whether the
 quick terminal is shown — the read side of the write-only `quick` command; app-level, so every window
@@ -342,16 +343,18 @@ the socket are ready), `message` (mail queued for a pane; carries `paneID`, `fro
 `progress` (a pane's or program overlay's OSC 9;4 progress report or `session progress` write started, paused, errored, resumed or cleared; carries
 `pane` (`left`, `right`, `scratch`, `overlay`, `overlay-left` or `overlay-right`), `transition`,
 `state`, an optional `percent` and a clear's `reason`; a percent-only change and a set/indeterminate switch emit nothing,
-so read `progress` on the tree for those; a clear carries no exit status); resume with paired `--run RUN --after SEQ`; and set
+so read `progress` on the tree for those; a clear carries no exit status), `review.opened`, `review.changed`, `review.later` and
+`review.ended` (carry `review`, `title`, `revision`, and at the end `outcome` and `by`); resume with paired `--run RUN --after SEQ`; and set
 page size with `--limit 1...1000`. The app retains 4,096 events for one process run. Cursor run changes,
 expiry, and ahead-of-tail errors are fatal and are never silently rebaselined. Once the stream holds a
 cursor, a refused connection is retried with that cursor for about 30 s before the stream exits.
 Without a cursor, a refused connection exits at once. There is no
 terminal-output event stream.
 
-**workspace** — `workspace new [name] [--collapsed]` (`--collapsed` creates it closed in the sidebar so you can fill
+**workspace** — `workspace new [name] [--collapsed] [--after WID | --before WID]` (`--collapsed` creates it closed in the sidebar so you can fill
 it with `session new --no-select` without it opening, and keeps it out of the focus set; a plain create
-joins the marked set while the filter is applied, so it is visible) · `workspace rename <name>` ·
+joins the marked set while the filter is applied, so it is visible; `--after`/`--before` place it beside another
+workspace instead of last) · `workspace rename <name>` ·
 `workspace delete` (the last workspace too; the top-level sessions stay) · `workspace select` ·
 `workspace go --to next|prev` (step the CURRENT workspace one place through the sidebar's visible order, wrapping,
 and select the first session of the one it lands on — relative, so no `--target`, and unaffected by
@@ -471,7 +474,7 @@ omitted when expanded; a workspace opened to reveal a session still reports its 
   `unknown pane id: <id>`; `--json` reports the pane read as `result.pane`; `--all` adds available scrollback (alternate-screen buffers
   have none); `--lines N` keeps the last N lines.
 - `session search [needle] [--next|--prev|--close]` — search the terminal scrollback; prints the "N of M" counter.
-- `session split [on|off|toggle] [--axis vertical|horizontal]` · `session split close` - second shell, left/right by
+- `session split [on|off|toggle] [--axis vertical|horizontal]` · `session split close [--pane-id ID]` - second shell, left/right by
   default or top/bottom with `--axis horizontal`. Omitting `--axis` preserves the current axis and the
   legacy left/right behavior. The GUI actions are ⌘D for vertical and ⌘⇧D for horizontal; either
   transposes a shown split of the other orientation. Hide keeps it alive; `close` destroys the pane and
@@ -502,7 +505,7 @@ omitted when expanded; a workspace opened to reveal a session still reports its 
   the absolute primary-pane fraction of the area below the titlebar (left or top; 0..1, clamped to
   0.05..0.95). The grow options are
   aliases for growing the primary or split pane. Prints the applied fraction.
-- `session status <idle|active|completed|blocked> [--blink] [--auto-reset] [--if-idle] [--sound NAME] [--color #rrggbb] [--shape SHAPE] [--pane left|right|scratch] [--pane-id TOKEN]` — set the sidebar agent glyph (`--if-idle` applies it only to an idle row and is otherwise an ok no-op; `--sound default` or a system sound name plays a one-shot sound; `--color` tints the glyph for this call only, reverting on the next status set without it; `--shape` (one of the names `reference.md` lists) picks its silhouette for this call only and reverts the same way, read back as the tree `statusShape` field; `--pane` records which pane set it — `left`=main, `right`=split, `scratch` — so foreground typing in another pane won't clear it, and while the session is `blocked` a status from another pane that is not itself `blocked` leaves the block shown (still ok) so one pane's agent cannot erase the other's request for input, `idle` included since the bundled hooks emit it unprompted, and one pane finishing leaves the row on the other's work, the working panes reading back as the tree `activePanes` list; any user-initiated GUI selection (auto-follow, attention-nav ⌃⌥↑/↓, plain session nav, the command palettes, a Dock-menu session, a sidebar row click) reveals that pane when the status needs attention (`blocked`/`completed`); `active` preserves the existing pane selection; the pane reads back as the tree `statusPane` field; the socket `session go next-attention` only steps the selection, it does not itself reveal the pane; `--pane-id` is the hook-forwarded stable surface token (`$AGTERM_PANE_ID`) that resolves the pane's live slot and overrides a stale `--pane` after a promote + re-split — scripts set `--pane` directly and leave `--pane-id` to the hook).
+- `session status <idle|active|completed|blocked> [--blink] [--auto-reset] [--if-idle] [--sound NAME] [--color #rrggbb] [--shape SHAPE] [--pane left|right|scratch] [--pane-id TOKEN]` — set the sidebar agent glyph (`--if-idle` applies it only to an idle row and is otherwise an ok no-op; `--sound default` or a system sound name plays a one-shot sound; `--color` tints the glyph for this call only, reverting on the next status set without it; `--shape` (one of the names `reference.md` lists) picks its silhouette for this call only and reverts the same way, read back as the tree `statusShape` field; `--pane` records which pane set it — `left`=main, `right`=split, `scratch` — so foreground typing in another pane won't clear it, and while the session is `blocked` a status from another pane that is not itself `blocked` leaves the block shown (still ok) so one pane's agent cannot erase the other's request for input, `idle` included since the bundled hooks emit it unprompted, and one pane finishing leaves the row on the other's work, the working panes reading back as the tree `activePanes` list; any user-initiated GUI selection (auto-follow, attention-nav ⌃⌥↑/↓, plain session nav, the command palettes, a Dock-menu session, a sidebar row click) reveals that pane when the status needs attention (`blocked`/`completed`), except that a plain visit to a hidden split keeps the pane the user chose after that status; `active` preserves the existing pane selection; the pane reads back as the tree `statusPane` field; the socket `session go next-attention` only steps the selection, it does not itself reveal the pane; `--pane-id` is the hook-forwarded stable surface token (`$AGTERM_PANE_ID`) that resolves the pane's live slot and overrides a stale `--pane` after a promote + re-split — scripts set `--pane` directly and leave `--pane-id` to the hook).
   An uncleared completion on a primary or split pane returns silently when its window reopens, agterm relaunches or its agterm-server restarts, but only on a pane whose program kept running, as in Live sessions mode or on an agterm-server.
 - `session wait --until STATUS [--until STATUS ...] [--timeout SECONDS]` — block until the session's agent
   status is one of the values, returning at once when it already is. Exit 0 and print the status on a match,
@@ -734,6 +737,10 @@ with exit 2. `--no-block` returns an id for `ask result ID` or `ask cancel ID`; 
 match its owner. Tree exposes terminal asks on session nodes as `ask: {id, pane?}` and GUI asks as
 top-level `askPending`. See [reference.md](reference.md#ask) for result formats and command details.
 
+**review**: `review open FILE [--render] | --diff [REV] [-- PATH...]` shows a document, a diff or a rendered page for
+notes and answers, see [Asking for a review](#asking-for-a-review) · `review show|result ID` · `review note|answer ID ...` ·
+`review submit|cancel ID` · `review move ID --target SESSION` (show it over another session) · `review later ID`.
+
 **quick** — `quick [show|hide|toggle]` (visibility; read back from the tree's `quickVisible`; a panel YOU open
 with `quick show` stays up when agterm loses focus, unlike one the user summoned by hotkey, so a following
 `quick type` / `quick text` / `surface zoom --target quick` still finds it) ·
@@ -783,6 +790,11 @@ is in, Return was not pressed, so never send the text again. Never fall back to 
 stale. See [reference.md](reference.md#insert).
 
 **font** — `font inc|dec|reset [--pane left|right|scratch]` — change a session pane's font size (omitted/`left` = main pane, `right` = the split pane, `scratch` = the scratch terminal). Read the resulting size back from `tree` (`fontSize`/`splitFontSize`/`scratchFontSize` per pane). A pane under an HTML overlay zooms the page instead, read back as `htmlOverlays[].zoom`.
+
+**act and call** — `act NAME` queues a built-in action in the current Mac UI and returns on acceptance.
+The palette checks availability again when the action runs. Use `call COMMAND [--target T] [--args JSON]` for a wire command such as
+`call session.split --args '{"mode":"on"}'`. It prints the JSON reply. Discover names with `act --list`
+and `call --list`. For a user's custom command use `keymap run NAME`.
 
 **keymap** — `keymap reload` — re-read `keymap.conf` (prints the parse-diagnostic count). `keymap run NAME [--target T] [--window W] [--pane-id ID]` — start one of the user's custom commands by the name `keymap list` prints, against that session (its focused pane, or the one `--pane-id` names); the reply means it started, not that it succeeded. `keymap list` — show the resolved keymap AND the live menu key equivalents: every built-in with its current binds (the menu chord first, then any `|`-separated alternatives a key monitor delivers), the custom commands, the parse diagnostics, and what the menu bar is actually dispatching. Use it to check a rebind took effect, to find a free chord, or to spot a chord the keymap resolved but the menu is not carrying. `keymap check FILE` — validate a keymap file before it replaces `keymap.conf`, with no app needed: prints each parse diagnostic or `ok`, exits 1 on any or on an unreadable file. It never opens the socket, so live menu conflicts still need `keymap list`.
 
@@ -938,6 +950,28 @@ agtermctl sidebar projection delete mine          # forget it; deleting the show
 - A view that follows status ("sessions with a recent status") rebuilds the list from `tree`'s `status` and
   `statusSince` on `events --kind status` and a timer; the `recent-projection` cookbook recipe does exactly that.
 
+## Asking for a review
+
+When the user should read something and comment on it (a plan, a draft, a diff, an HTML report), or when a question needs
+the text around it, open a review instead of asking in the terminal:
+
+```bash
+agtermctl review open plan.md --cards cards.json --wait     # exit 0 submitted, 2 cancelled, 1 error
+agtermctl review open --diff HEAD~1 --wait
+agtermctl review open report.html --render --wait
+```
+
+The user writes notes on lines and answers your cards; the command prints them. Cards are optional, in a JSON array:
+
+```json
+[{"kind": "question", "lines": "12", "text": "Where should the cache live?", "options": [{"label": "sqlite"}, {"label": "memory"}]}]
+```
+
+`remark` and `change` cards pin a comment and take no `options`. The id is printed on stderr. Run the wait in the background
+when your tool calls have a time limit; `review result ID --wait` picks it up again. When you edited the text for the user's notes,
+a next round can say what changed in `change` cards. A submit is feedback, never permission to push, post or merge.
+Formats: [reference.md](reference.md#review).
+
 ## Showing a markdown file rendered
 
 Render a `.md` or `.markdown` file as a themed page with `--markdown`, at 95% here:
@@ -972,7 +1006,7 @@ It is highlighted when its name maps to a known language, up to 256 KB, and plai
 refused. FILE is taken literally,
 never as `path:line`. The page runs nothing, loads nothing and has no links. Markdown, HTML and SVG are not text
 pages. The user gets the same view by ⌘-clicking a path or a `path:line` location, and reveals a file on their own Mac
-in Finder with ⌘⌥-click. A click in a session attached from another Mac opens the page from the Mac the session runs
+in Finder with ⌘⌥-click, which saves a file from another host instead. A click in a session attached from another Mac opens the page from the Mac the session runs
 on when both run an agterm that forwards clicks; `--text` shows it there with older ones. Read back `text`
 (`{file, language?, line?}`) in `htmlOverlays`.
 
@@ -1013,8 +1047,8 @@ Long lines of a text, log or diff page run off its right edge until wrapped:
 agtermctl session overlay wrap on --target "$AGTERM_SESSION_ID"   # off unwraps, toggle flips; prints the state
 ```
 
-The user wraps with the bar's Wrap button or `w`. A page opens unwrapped and keeps its choice until it closes. Read
-back `text.wrap`, true while wrapped and omitted otherwise.
+The user wraps with the bar's Wrap button or `w`. A page opens unwrapped, a review of text or a diff
+wrapped, and keeps its choice until it closes. Read back `text.wrap`, true while wrapped and omitted otherwise.
 
 A `.jsonl` or `.ndjson` file opens as written, one record per line, colored as JSON. To lay every record out over
 indented rows, numbered by its line in the file:
@@ -1119,7 +1153,8 @@ agtermctl session overlay reload --target "$AGTERM_SESSION_ID"   # after rewriti
 - Without `--cwd` the page has NO file access, so keep it self-contained: inline CSS, inline SVG, data
   URIs. `--cwd DIR` grants read access to an asset directory that must contain FILE; relative URLs
   still resolve beside FILE. `/` and the home directory are refused as grants.
-- The panel shows a strip naming the file or origin, then the page title dimmed, with a close button.
+- The panel shows a strip with the page title, then the file or origin dimmed (left out for a titled page on
+  localhost or the local network), and a close button.
   `--navigation` adds back, forward, reload, open in browser, and Show in Finder for a file or Copy Link
   for a URL; use it when the page links to other pages.
   `session overlay navigate finder` reveals the current file; scripts read a URL from `tree`'s `htmlOverlays[].page`.
@@ -1166,8 +1201,8 @@ agtermctl session overlay open --url http://localhost:5173/ --js --target "$AGTE
   A login that sends the page to another site (OAuth, SSO, a popup) still fails: the page stays on its
   origin. Apps on `localhost` with different ports share cookies in the store.
 - Pass `--browse` to let the page leave its first site: links, redirects and scripts can then take it to
-  any `http` or `https` address, a redirect login included, and the strip names the site shown. A popup
-  login still fails. `tree` reports `browse` for each page.
+  any `http` or `https` address, a redirect login included, and the strip names the site shown, except for
+  a titled page on localhost or the local network. A popup login still fails. `tree` reports `browse` for each page.
 - Pass `--esc close` or `--esc hide` to let the user leave the page with Esc. The site gets the key first and keeps
   it by cancelling the event, as with `preventDefault()`. Without the flag Esc stays with the page. `tree` reports `esc` when set.
 

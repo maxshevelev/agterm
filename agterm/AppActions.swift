@@ -265,6 +265,11 @@ final class AppActions {
         if terminalZoomActive { frontmostTerminalZoom?.clear(); return true }
         if let dashboard = frontmostDashboard, dashboard.isOpen { dashboard.close(); focusActiveSession(); return true }
         guard let store, let session = store.activeSession else { return false }
+        // closing a review throws its notes away, so ⌘W steps back in it as Esc does
+        if let review = session.topmostHtmlOverlay.flatMap({ HtmlOverlayRegistry.shared.existing($0.id)?.reviewed }) {
+            review.stepBack()
+            return true
+        }
         // a page companion's page is the row, so Cmd-W takes the session close with its confirmation and undo
         if session.hudActive || (session.coverOverlayVisible && session.content == .terminal) {
             store.closeOverlay(session.id)
@@ -727,6 +732,7 @@ final class AppActions {
                                    args: ControlArgs(mode: shown ? "on" : "off", axis: axis?.rawValue))
         if forwardAttached(split, row: session.id, in: store, action: "Split") { return }
         store.toggleSplit(session.id, axis: axis)
+        if !shown { session.choosePane(split: session.splitFocused) }
         focusSplitPane(session, wantSplit: session.splitFocused)
     }
 
@@ -827,7 +833,7 @@ final class AppActions {
     /// sidebar and title bar follow and a hidden split swaps which pane shows maximized. No-op with no split.
     func setSplitFocus(_ toSplit: Bool, of session: Session) {
         guard session.hasSplit else { return }
-        session.splitFocused = toSplit
+        session.choosePane(split: toSplit)
         focusSplitPane(session, wantSplit: toSplit)
     }
 
@@ -976,6 +982,10 @@ final class AppActions {
     /// opposite-target ping-pong flicker — last-focus-wins per window. Keyed by window (one NSWindow = one
     /// first responder) so one window's focus op never cancels another's still-materializing retry.
     var focusGeneration: [UUID: Int] = [:]
+    /// activeFocusGeneration is separate because `focusActiveSession` follows the frontmost window, whichever session it shows.
+    var activeFocusGeneration = 0
+    /// keyboardReturns holds, per session, the last `keepKeyboard` still running; an older one stops when it is not its own.
+    var keyboardReturns: [UUID: KeyboardReturn] = [:]
 
     /// The focused terminal: the key window's first responder if a surface (main, split or quick terminal),
     /// else the active session's focused pane.

@@ -187,8 +187,11 @@ extension ControlServer: ControlActions {
 
     /// Closes a HUD too, as a courtesy: the slot is shared, so `closeOverlay` tears either occupant down and
     /// discards the HUD state with it.
-    func closeSessionOverlay(_ target: String?, window: String?, pane: OverlayPane?) -> ControlResponse {
-        resolver.resolveSession(target, window: window) { store, id in
+    func closeSessionOverlay(_ target: String?, window: String?, pane: OverlayPane?) async -> ControlResponse {
+        if let closed = await closeReviewKeptElsewhere(target, window: window, pane: pane) { return closed }
+        if pane == nil, case .success(let (store, id)) = resolver.resolveSessionTarget(target, window: window),
+           let closed = await store.closeVisit(over: id) { return closed }
+        return resolver.resolveSession(target, window: window) { store, id in
             // a remote job first: an origin HUD opened during its run shares the slot and must not absorb the close
             guard store.closeRemoteOverlay(id, pane: pane)
                     || pane.map({ store.closePaneOverlay(id, pane: $0) }) ?? store.closeOverlay(id) else {
@@ -360,8 +363,8 @@ extension ControlServer: ControlActions {
         splitSession(target, window: window, mode: mode, axis: axis, focus: true)
     }
 
-    /// splitSession with `focus` false leaves first responder and a new split's pane focus alone, for a split
-    /// another Mac asked for.
+    /// splitSession with `focus` false leaves the focused pane alone and gives the view that had the keyboard it back,
+    /// for a split another Mac asked for.
     func splitSession(_ target: String?, window: String?, mode: String?, axis: SplitAxis?, focus: Bool) -> ControlResponse {
         return resolver.resolveSession(target, window: window) { store, id in
             guard let session = store.session(withID: id) else {
@@ -370,6 +373,8 @@ extension ControlServer: ControlActions {
             guard let parsedMode = ControlToggleMode.parse(mode) else {
                 return ControlResponse(ok: false, error: "invalid split mode: \(mode ?? "toggle")")
             }
+            let holder = focus ? nil : actions.keyboardHolder(of: session)
+            let wasShown = session.isSplit
             switch parsedMode {
             case .on:
                 store.setSplitVisibility(id, shown: true, axis: axis, focusesNewSplit: focus)
@@ -378,7 +383,11 @@ extension ControlServer: ControlActions {
             case .toggle:
                 store.toggleSplit(id, axis: axis, focusesNewSplit: focus)
             }
-            if focus { actions.focusSplitPane(session, wantSplit: session.splitFocused) }
+            if focus {
+                if wasShown, !session.isSplit { session.choosePane(split: session.splitFocused) }
+                actions.focusSplitPane(session, wantSplit: session.splitFocused)
+            }
+            if let holder { actions.keepKeyboard(on: holder, of: session) }
             return ControlResponse(ok: true, result: ControlResult(id: id.uuidString))
         }
     }
@@ -395,7 +404,20 @@ extension ControlServer: ControlActions {
                 return ControlResponse(ok: true, result: ControlResult(id: id.uuidString))
             }
             store.closeSplit(id)
-            actions.focusSplitPane(session, wantSplit: false)
+            actions.focusAfterPaneClose(session)
+            return ControlResponse(ok: true, result: ControlResult(id: id.uuidString))
+        }
+    }
+
+    func closeSessionPane(_ target: String?, window: String?, paneID: String) -> ControlResponse {
+        return resolver.resolveSession(target, window: window) { store, id in
+            guard let session = store.session(withID: id) else {
+                return ControlResponse(ok: false, error: "no such session: \(target ?? "active")")
+            }
+            guard let identity = UUID(uuidString: paneID), store.closePane(id, identity: identity) else {
+                return ControlResponse(ok: false, error: AppStore.closePaneRefusal(paneID))
+            }
+            actions.focusAfterPaneClose(session)
             return ControlResponse(ok: true, result: ControlResult(id: id.uuidString))
         }
     }

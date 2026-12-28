@@ -41,7 +41,6 @@ extension ControlServer {
         guard let surface = chosen as? GhosttySurfaceView else {
             return .failure(ControlResponse(ok: false, error: "session not realized"))
         }
-        if let refusal = coveredRefusal(surface) { return .failure(refusal) }
         surface.expediteSpawn()
         return .success((surface, id))
     }
@@ -131,6 +130,7 @@ extension ControlServer {
         case .failure(let response):
             return response
         case .success(let (surface, id)):
+            if let refusal = coveredRefusal(surface) { return refusal }
             // the cast alone only proves the SLOT is filled; a false return is the view without a surface.
             guard surface.performBindingAction("select_all") else {
                 return ControlResponse(ok: false, error: "session not realized")
@@ -608,7 +608,11 @@ extension ControlServer {
         // a pane that does not lead its daemon takes scripted input through the daemon, never through
         // its own surface, whose keystrokes the daemon drops
         let session = store.session(withID: id)
-        let slot = pane == .right ? session?.splitSurface : (pane == .scratch ? nil : session?.surface)
+        let slot = switch pane {
+        case .right: session?.splitSurface
+        case .scratch: session?.scratchSurface
+        default: session?.surface
+        }
         if let surface = slot as? GhosttySurfaceView, let covered = coveredType(text, into: surface, session: id) {
             return covered
         }

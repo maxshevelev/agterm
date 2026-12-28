@@ -13,6 +13,24 @@ public extension ControlActions {
         .failure(.unsupported)
     }
 
+    func openReview(_: String?, window _: String?, options _: ControlReviewOpenOptions) async -> ControlResponse {
+        ControlResponse(ok: false, error: ControlActionsUnsupported.message("review.open"))
+    }
+
+    func endReview(_: UUID, outcome _: ReviewOutcome, with _: ReviewAnswers?) async -> ReviewFailure? {
+        .refused(ControlActionsUnsupported.message("review"))
+    }
+
+    func moveReview(_: UUID, to _: String) async -> ReviewFailure? { .refused(ControlActionsUnsupported.message("review.move")) }
+
+    func putReviewAside(_: UUID) async -> ReviewFailure? { .refused(ControlActionsUnsupported.message("review.later")) }
+
+    var remoteReviews: Set<UUID> { [] }
+
+    func runRemoteReview(_ request: ControlRequest, id _: UUID) async -> ControlResponse {
+        ControlResponse(ok: false, error: ControlActionsUnsupported.message(request.cmd.rawValue))
+    }
+
     func messageQueued(_: UUID, from _: String?, to _: [MessageRecipient]) {}
 
     func pasteSessionText(_: String?, window _: String?, pane _: StatusPane?, paneID _: String?,
@@ -193,6 +211,10 @@ public extension ControlActions {
         ControlResponse(ok: false, error: ControlActionsUnsupported.message("browser.links"))
     }
 
+    func runAction(_: Action) -> ControlResponse {
+        ControlResponse(ok: false, error: ControlActionsUnsupported.message(Command.actionRun.rawValue))
+    }
+
     func runCustomCommand(name _: String, target _: String?, window _: String?) -> ControlResponse {
         ControlResponse(ok: false, error: ControlActionsUnsupported.message("keymap.run"))
     }
@@ -221,6 +243,10 @@ public extension ControlActions {
 
     func readZmxScreen(name _: String, fullBuffer _: Bool, lines _: Int?) -> ControlResponse {
         ControlResponse(ok: false, error: ControlActionsUnsupported.message("zmx.screen"))
+    }
+
+    func closeSessionPane(_ target: String?, window: String?, paneID _: String) -> ControlResponse {
+        ControlResponse(ok: false, error: ControlActionsUnsupported.message("session.split.close.pane"))
     }
 
     func killZmxPane(target _: String, window _: String?, pane _: ZmxPaneRole, paneID _: String) -> ControlResponse {
@@ -334,6 +360,10 @@ public extension ControlActions {
 
     func splitSession(_ target: String?, window: String?, mode: String?, axis _: SplitAxis?) -> ControlResponse {
         splitSession(target, window: window, mode: mode)
+    }
+
+    func splitSession(_ target: String?, window: String?, mode: String?, axis: SplitAxis?, focus _: Bool) -> ControlResponse {
+        splitSession(target, window: window, mode: mode, axis: axis)
     }
 
     func scratchSession(_ target: String?, window: String?, mode: String?, command: String?,
@@ -499,6 +529,13 @@ public extension ControlActions {
             return ControlResponse(ok: false, error: ControlActionsUnsupported.message("workspace.new --tint"))
         }
         return createWorkspace(window: window, name: name, collapsed: collapsed)
+    }
+
+    func createWorkspace(_ options: ControlWorkspaceCreateOptions) -> ControlResponse {
+        guard options.after == nil, options.before == nil else {
+            return ControlResponse(ok: false, error: ControlActionsUnsupported.message("workspace.new --after/--before"))
+        }
+        return createWorkspace(window: options.window, name: options.name, collapsed: options.collapsed, tint: options.tint)
     }
 
     func windowGo(direction _: WorkspaceNavigation) -> ControlResponse {

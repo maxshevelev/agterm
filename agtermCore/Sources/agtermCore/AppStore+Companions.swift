@@ -298,6 +298,7 @@ extension AppStore {
         if let hud = session.hudPaneIdentity, panes.contains(hud) { closeHud(session.id) }
         if let ask = session.askPaneIdentity, panes.contains(ask) { session.cancelPendingAsk() }
         for pane in panes { heldQuestions?.handBack(pane: pane) }
+        cancelReviews(ofPanes: panes, in: session)
         let exited = [session.surface, session.splitSurface].compactMap { $0 }
         clearPaneProgress(of: session, reason: .exited)
         exited.forEach { $0.teardown() }
@@ -312,6 +313,7 @@ extension AppStore {
         session.isSplit = false
         session.hasSplit = false
         session.splitFocused = false
+        session.dropPaneChoice()
         ZmxLeadBook.shared.forget(pane: session.paneIdentity)
         session.initialCwd = session.currentCwd ?? session.initialCwd
         session.initialCommand = nil
@@ -323,7 +325,7 @@ extension AppStore {
         session.teardownPaneOverlay(.left)
         session.paneActivity[.left] = nil
         session.paneActivity[.right] = nil
-        if session.agentIndicator.status != .idle, session.agentIndicator.statusPane != .scratch {
+        if session.reportedIndicator.status != .idle, session.reportedIndicator.statusPane != .scratch {
             showRemainingActivity(of: session)
         }
         session.primaryRespawns &+= 1

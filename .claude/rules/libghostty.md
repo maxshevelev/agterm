@@ -109,6 +109,10 @@ paths:
 
 ## Resources and lifecycle
 
+- libghostty catches a crash of the app itself, so macOS writes no crash report and launchd logs a plain exit
+  whose code is the Mach exception type (1 is `EXC_BAD_ACCESS`).
+  The next launch writes the dump to `~/.local/state/ghostty/crash/*.ghosttycrash`: JSON header lines, each followed
+  by a body of its `length`; the body that starts with `MDMP` opens with `lldb -c <file>`.
 - `GHOSTTY_RESOURCES_DIR` points to `Contents/Resources/ghostty`; terminfo must be its sibling at
   `Contents/Resources/terminfo`. Never set `TERMINFO`; libghostty derives and overwrites it at spawn.
 - Sessions own surfaces. The eager detail deck mounts every session once in a ZStack and toggles only
@@ -191,9 +195,9 @@ paths:
 - One seam pastes for ⌘V, Edit ▸ Paste, `session.paste` and a drop: `GhosttySurfaceView.paste(_:drop:)`, fed a
   `PasteOffer` read synchronously from the pasteboard. `PasteOffer.route(onOrigin:)` decides; what needs no copy
   takes the exact pre-seam call (`paste_from_clipboard`, or `insertPasted` for a drop), and files or an image are
-  copied by `PasteTransfer.shared.text`, which the app points at `ControlServer.pasteText`. `pasteRefusal` (a lead
-  cover, a copy in flight) is checked before the pasteboard is read, and a cover gained during the copy drops the
-  insert. `keyDown` sends exactly-Command ⌘V to the seam by the keymap's chord rule (`isPasteChord`, the produced
+  copied by `PasteTransfer.shared.text`, which the app points at `ControlServer.pasteText`. `pasteRefusal` (a stopped
+  remote attach, a lead cover, a copy in flight) is checked before the pasteboard is read, and a link lost or a cover
+  gained during the copy drops the insert. `keyDown` sends exactly-Command ⌘V to the seam by the keymap's chord rule (`isPasteChord`, the produced
   character through the Command table, per [[keymap]]), so a non-Latin layout's V position reaches it. On a Latin
   alternative layout the V position types its own letter and falls to the bundled physical `super+key_v`, which
   is libghostty's paste and copies no files to a remote pane.

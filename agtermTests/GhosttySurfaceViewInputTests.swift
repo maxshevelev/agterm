@@ -79,7 +79,7 @@ final class GhosttySurfaceViewInputTests: XCTestCase {
 
     private func recordOpeners(regular: Bool? = true) -> OpenerRuns {
         let runs = OpenerRuns()
-        let (keymap, _) = parseKeymap(#"open *.md,*.png,*.go,*.html mdview "$AGT_PATH""#)
+        let (keymap, _) = parseKeymap(#"open *.md,*.png,*.go,*.html,*.xlsx mdview "$AGT_PATH""#)
         LinkOpener.shared.opener = { keymap.opener(forFile: $0) }
         if let regular { LinkOpener.shared.isRegularFile = { _ in regular } }
         LinkOpener.shared.runOpener = { runs.runs.append(($0, $1, $2)) }
@@ -108,6 +108,29 @@ final class GhosttySurfaceViewInputTests: XCTestCase {
         XCTAssertEqual(followed.markdowns.map(\.0), [file, file, file])
         XCTAssertEqual(followed.revealed, [file])
         XCTAssertTrue(runs.runs.isEmpty)
+    }
+
+    func testARuleTakesAFileNoPageShowsFromAPaneButNoLinkToAnotherTypeAndNothingFromTheQuickTerminal() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("opener-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let path = { (name: String) in directory.appendingPathComponent(name).path }
+        for name in ["report.xlsx", "quick.xlsx", "run.command"] { try Data("x".utf8).write(to: URL(fileURLWithPath: path(name))) }
+        try FileManager.default.createSymbolicLink(atPath: path("trap.xlsx"), withDestinationPath: "run.command")
+        let session = Session(initialCwd: NSTemporaryDirectory())
+        let pane = bareSurface()
+        pane.session = session
+        let quick = bareSurface()
+        let followed = recordLinks(mode: .overlay, overlayOpens: true)
+        let runs = recordOpeners(regular: nil)
+
+        quick.openLink(path("quick.xlsx"), intent: .normal, source: .detected)
+        pane.openLink(path("trap.xlsx"), intent: .normal, source: .detected)
+        pane.openLink(path("report.xlsx"), intent: .normal, source: .detected)
+        spin { runs.runs.count + followed.revealed.count == 3 }
+
+        XCTAssertEqual(runs.runs.map(\.1.path), [path("report.xlsx")])
+        XCTAssertEqual(Set(followed.revealed.map(\.path)), [path("quick.xlsx"), path("trap.xlsx")])
     }
 
     func testARelativeLocationIsResolvedOffTheMainActorAgainstThePaneDirectory() async throws {
@@ -189,6 +212,26 @@ final class GhosttySurfaceViewInputTests: XCTestCase {
         ])
         XCTAssertTrue(forwarded.refusals.isEmpty)
         XCTAssertTrue(followed.images.isEmpty && followed.markdowns.isEmpty && followed.texts.isEmpty)
+        XCTAssertTrue(followed.revealed.isEmpty && followed.opened.isEmpty)
+    }
+
+    func testARevealClickInARemotePaneSavesTheFileWhateverPrintedItsPath() {
+        let session = Session(initialCwd: NSTemporaryDirectory(), remoteHost: "buildbox")
+        let pane = bareSurface()
+        pane.session = session
+        let followed = recordLinks(mode: .overlay, overlayOpens: true)
+        let forwarded = recordForwards(answer: nil)
+        var saved: [String] = []
+        LinkOpener.shared.save = { click, surface in
+            XCTAssertTrue(surface === pane)
+            saved.append(click.raw)
+        }
+
+        pane.openLink("./report.xlsx", intent: .reveal, source: .detected)
+        pane.openLink("file:///srv/report.xlsx", intent: .reveal, source: .osc8)
+
+        XCTAssertEqual(saved, ["./report.xlsx", "file:///srv/report.xlsx"])
+        XCTAssertTrue(forwarded.clicks.isEmpty && forwarded.refusals.isEmpty)
         XCTAssertTrue(followed.revealed.isEmpty && followed.opened.isEmpty)
     }
 
@@ -305,11 +348,95 @@ final class GhosttySurfaceViewInputTests: XCTestCase {
         let field = NSTextField(frame: CGRect(x: 0, y: 0, width: 200, height: 24))
         fixture.window.contentView?.addSubview(field)
         fixture.window.makeFirstResponder(field)
-        agtermApp.handlePaneExit(split, store: fixture.store, sessionID: fixture.session.id, library: fixture.library)
+        agtermApp.handlePaneExit(split, store: fixture.store, sessionID: fixture.session.id)
         XCTAssertNil(fixture.session.splitSurface)
         XCTAssertTrue(fixture.window.firstResponder is NSText)
         primary.focusAfterReparent()
         XCTAssertTrue(fixture.window.firstResponder is NSText)
+    }
+
+    // the selected session's pane exit took the keys from a zoomed terminal or a dashboard to a hidden shell
+    func testPaneExitBehindAZoomOrADashboardLeavesTheKeysUntilItEnds() throws {
+        try assertPaneExit(keepsKeys: true) { _, other, zoom, _ in zoom.set(.on, target: .session(other, .primary)) }
+        try assertPaneExit(keepsKeys: false) { exiting, _, zoom, _ in zoom.set(.on, target: .session(exiting, .split)) }
+        try assertPaneExit(keepsKeys: true) { _, other, _, dashboard in
+            dashboard.open(members: [DashboardMember(session: other, surface: .primary)], fontMode: .untouched)
+        }
+        try assertPaneExit(keepsKeys: false) { exiting, _, _, dashboard in
+            dashboard.open(members: [DashboardMember(session: exiting, surface: .split)], fontMode: .untouched)
+        }
+    }
+
+    // a Find ending or a sidebar appearing under the dashboard gave the keys to a terminal outside the grid
+    func testFindAndTheSidebarUnderADashboardLeaveTheKeys() throws {
+        let fixture = try SessionAskTestFixture()
+        defer { fixture.close() }
+        let dashboard = DashboardController()
+        DashboardControllerRegistry.shared.register(fixture.windowID, controller: dashboard)
+        defer { DashboardControllerRegistry.shared.unregister(fixture.windowID) }
+        let terminal = GhosttySurfaceView(workingDirectory: NSTemporaryDirectory(), command: "/bin/cat")
+        defer { terminal.teardown() }
+        terminal.focusSession = fixture.session
+        terminal.frame = CGRect(x: 0, y: 0, width: 300, height: 300)
+        fixture.session.surface = terminal
+        let grid = GhosttySurfaceView(workingDirectory: NSTemporaryDirectory())
+        fixture.window.contentView?.addSubview(terminal)
+        fixture.window.contentView?.addSubview(grid)
+        agtermApp.wireSearchCallbacks(terminal, store: fixture.store, sessionID: fixture.session.id, actions: fixture.actions)
+        fixture.window.makeFirstResponder(grid)
+        dashboard.open(members: [DashboardMember(session: UUID(), surface: .primary)], fontMode: .untouched)
+        let outline = SidebarOutlineView()
+        fixture.window.contentView?.addSubview(outline)
+        let sidebar = WorkspaceSidebar.Coordinator(store: fixture.store, actions: fixture.actions)
+        sidebar.outlineView = outline
+
+        terminal.onSearchEnd?()
+        XCTAssertTrue(fixture.window.firstResponder === grid)
+        sidebar.focusActiveTerminal()
+        XCTAssertTrue(fixture.window.firstResponder === grid)
+
+        dashboard.close()
+        terminal.onSearchEnd?()
+        XCTAssertTrue(fixture.window.firstResponder === terminal)
+        fixture.window.makeFirstResponder(grid)
+        sidebar.focusActiveTerminal()
+        XCTAssertTrue(fixture.window.firstResponder === terminal)
+    }
+
+    private func assertPaneExit(keepsKeys: Bool, line: UInt = #line,
+                                show: (UUID, UUID, TerminalZoomController, DashboardController) -> Void) throws {
+        let fixture = try SessionAskTestFixture()
+        defer { fixture.close() }
+        GhosttySurfaceView.actions = fixture.actions
+        defer { GhosttySurfaceView.actions = nil }
+        let workspaceID = try XCTUnwrap(fixture.store.workspaces.first?.id)
+        let other = try XCTUnwrap(fixture.store.addSession(toWorkspace: workspaceID, cwd: NSTemporaryDirectory()))
+        fixture.store.selectSession(fixture.session.id)
+        let (zoom, dashboard) = (TerminalZoomController(), DashboardController())
+        TerminalZoomRegistry.shared.register(fixture.windowID, controller: zoom)
+        DashboardControllerRegistry.shared.register(fixture.windowID, controller: dashboard)
+        defer {
+            TerminalZoomRegistry.shared.unregister(fixture.windowID)
+            DashboardControllerRegistry.shared.unregister(fixture.windowID)
+        }
+        let primary = GhosttySurfaceView(workingDirectory: NSTemporaryDirectory(), command: "/bin/cat")
+        defer { primary.teardown() }
+        primary.focusSession = fixture.session
+        primary.frame = CGRect(x: 300, y: 0, width: 300, height: 300)
+        fixture.window.contentView?.addSubview(primary)
+        let split = GhosttySurfaceView(workingDirectory: NSTemporaryDirectory())
+        split.isSplitPane = true
+        (fixture.session.surface, fixture.session.splitSurface) = (primary, split)
+        let field = NSTextField(frame: CGRect(x: 0, y: 0, width: 200, height: 24))
+        fixture.window.contentView?.addSubview(field)
+        fixture.window.makeFirstResponder(field)
+        show(fixture.session.id, other.id, zoom, dashboard)
+
+        agtermApp.handlePaneExit(split, store: fixture.store, sessionID: fixture.session.id)
+
+        XCTAssertNil(fixture.session.splitSurface, line: line)
+        XCTAssertEqual(fixture.window.firstResponder is NSText, keepsKeys, line: line)
+        XCTAssertEqual(fixture.window.firstResponder === primary, !keepsKeys, line: line)
     }
 
     private var surface: GhosttySurfaceView!

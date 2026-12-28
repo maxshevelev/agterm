@@ -48,6 +48,29 @@ struct AppStorePaneTests {
         #expect(split.teardownCount == 1)
     }
 
+    @Test func closePaneEndsTheNamedPrimaryAndNeverTheLastPane() throws {
+        var finalized: [UUID] = [], dropped: [UUID] = []
+        let store = AppStore(persistence: makeStore().persistence, paneFinalizer: { finalized += $0 }, launchPaneDrop: { dropped += $0 })
+        let session = try #require(store.addSession(toWorkspace: store.addWorkspace(name: "work").id, cwd: "/a"))
+        store.toggleSplit(session.id)
+        session.surface = SpySurface()
+        let survivor = SpySurface()
+        session.splitSurface = survivor
+        let primary = session.paneIdentity
+        let split = try #require(session.splitPaneIdentity)
+
+        #expect(!store.closePane(session.id, identity: UUID()))
+        #expect(store.closePane(session.id, identity: primary))
+        #expect(!store.closePane(session.id, identity: split))
+
+        #expect(finalized == [primary])
+        #expect(dropped == [primary])
+        #expect(store.session(withID: session.id) === session)
+        #expect(session.paneIdentity == split)
+        #expect(session.surface === survivor)
+        #expect(survivor.teardownCount == 0)
+    }
+
     @Test func closePrimaryPaneWithSplitKeepsSessionAndPromotesSurvivor() {
         let store = makeStore()
         let ws = store.addWorkspace(name: "work")
@@ -158,6 +181,23 @@ struct AppStorePaneTests {
         #expect(session.pendingRestoreCommand == "tail -f /var/log/x")
         #expect(session.splitRestoreCommand == nil)                    // nothing still describes the gone pane
         #expect(session.pendingSplitRestoreCommand == nil)
+    }
+
+    @Test(arguments: [true, false]) func closeSplitEndsFindOnlyOnTheClosedPane(findOnClosedPane: Bool) {
+        let store = makeStore()
+        let ws = store.addWorkspace(name: "work")
+        let session = store.addSession(toWorkspace: ws.id, cwd: "/a")!
+        let (left, right) = (SpySurface(), SpySurface())
+        session.surface = left
+        session.splitSurface = right
+        session.isSplit = true
+        session.hasSplit = true
+        session.searchActive = true
+        session.searchSurface = findOnClosedPane ? right : left
+
+        store.closeSplit(session.id)
+
+        #expect(session.searchActive == !findOnClosedPane)
     }
 
     @Test func closeSplitClearsBothRestoreOverrideHalves() {
@@ -356,5 +396,91 @@ struct AppStorePaneTests {
         split.hasSplit = true; split.splitSurface = SpySurface()
         store.setAgentIndicator(AgentIndicator(status: .blocked, statusPane: .right), forSession: split.id)
         #expect(split.agentIndicator.statusPane == .right)                    // kept — a live split owns it
+    }
+
+    @Test func aChosenPaneOutlastsARepeatedBlockButNotAnotherPaneOrANewCompletion() {
+        let store = makeStore()
+        let ws = store.addWorkspace(name: "work")
+        let session = store.addSession(toWorkspace: ws.id, cwd: "/a")!
+        func write(_ status: AgentStatus, _ pane: StatusPane?) {
+            store.applyControlStatus(AgentIndicator(status: status, statusPane: pane), forSession: session.id)
+        }
+        store.setSplitVisibility(session.id, shown: true)
+        write(.blocked, .left)
+        store.setSplitVisibility(session.id, shown: false)
+        #expect(!session.keepsChosenPane)
+
+        session.choosePane(split: true)
+        write(.blocked, nil)
+        #expect(session.keepsChosenPane)
+        write(.blocked, .right)
+        #expect(!session.keepsChosenPane)
+
+        session.choosePane(split: false)
+        write(.active, .right)
+        #expect(session.keepsChosenPane)
+        write(.blocked, .right)
+        #expect(!session.keepsChosenPane)
+
+        session.choosePane(split: false)
+        write(.completed, .right)
+        session.choosePane(split: false)
+        write(.completed, .right)
+        #expect(!session.keepsChosenPane)
+    }
+
+    // regression: the visit clears an auto-reset status, and its unknown pane was then revealed as the left one
+    @Test func aVisitRevealsNoPaneForAStatusOfAPaneUnknownHere() throws {
+        let store = makeStore()
+        let row = try addAttachedRow(to: store, workspace: store.addWorkspace(name: "work").id, split: true)
+        store.selectSession(nil)
+        store.applyRemoteStatus(PresentationStatus(status: .blocked, blink: false, color: nil, shape: nil, pane: .identity(UUID()),
+                                                   changedAt: 1, autoReset: true), forSession: row.id)
+
+        #expect(store.selectSession(row.id) == nil)
+        #expect(row.agentIndicator.status == .idle)
+    }
+
+    @Test func aRedeliveredOriginStatusKeepsTheChosenPaneAndANewOneDoesNot() throws {
+        let store = makeStore()
+        let row = try addAttachedRow(to: store, workspace: store.addWorkspace(name: "work").id)
+        row.hasSplit = true
+        row.splitPaneIdentity = UUID()
+        func blocked(at stamp: Double) -> PresentationStatus {
+            PresentationStatus(status: .blocked, blink: false, color: nil, shape: nil, pane: nil, changedAt: stamp)
+        }
+        store.applyRemoteStatus(blocked(at: 1), forSession: row.id)
+        row.choosePane(split: true)
+
+        store.applyRemoteStatus(blocked(at: 1), forSession: row.id)
+        #expect(row.keepsChosenPane)
+        store.applyRemoteStatus(nil, forSession: row.id)
+        store.applyRemoteStatus(blocked(at: 1), forSession: row.id)
+        #expect(row.keepsChosenPane)
+
+        store.applyRemoteStatus(nil, forSession: row.id)
+        store.applyRemoteStatus(blocked(at: 2), forSession: row.id)
+        #expect(!row.keepsChosenPane)
+
+        let origin = store.addSession(toWorkspace: store.addWorkspace(name: "origin").id, cwd: "/a")!
+        store.setAgentIndicator(AgentIndicator(status: .blocked), forSession: origin.id)
+        store.applyRemoteStatus(store.presentationStatus(of: origin), forSession: row.id)
+        row.choosePane(split: true)
+        // the origin repeats the block while the stream is down
+        store.applyRemoteStatus(nil, forSession: row.id)
+        store.setAgentIndicator(AgentIndicator(status: .blocked), forSession: origin.id)
+        store.applyRemoteStatus(store.presentationStatus(of: origin), forSession: row.id)
+        #expect(row.keepsChosenPane)
+
+        var unmatched = try #require(store.presentationStatus(of: origin))
+        unmatched.pane = .identity(UUID())
+        unmatched.attentionSince = 1
+        store.applyRemoteStatus(unmatched, forSession: row.id)
+        row.choosePane(split: true)
+        var matched = unmatched
+        matched.pane = .identity(try #require(row.remotePresentation?.binding.remotePane(forLocal: row.paneIdentity)))
+        matched.attentionSince = 2
+        store.applyRemoteStatus(matched, forSession: row.id)
+        #expect(!row.keepsChosenPane)
     }
 }

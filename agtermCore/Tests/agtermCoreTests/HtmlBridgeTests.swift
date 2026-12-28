@@ -39,6 +39,11 @@ struct HtmlBridgeTests {
         #expect(try request(#"{"cmd":"\#(cmd)","target":"W2"}"#).target == "W2")
     }
 
+    @Test(arguments: Command.allCases.map(\.rawValue).filter { $0.hasPrefix("review.") })
+    func aPageRunsNoReviewCommand(_ cmd: String) {
+        #expect(throws: HtmlBridgeError.self) { try build(#"{"cmd":"\#(cmd)"}"#).get() }
+    }
+
     // a name-only keymap.run from a background page ran against the window's selected session
     @Test func anUntargetedKeymapRunActsOnThePagesSession() throws {
         let built = try request(#"{"cmd":"keymap.run","args":{"name":"Deploy"}}"#)
@@ -78,6 +83,15 @@ struct HtmlBridgeTests {
         HtmlBridge.request(from: Data(json.utf8), panel: HtmlBridgePanel(window: "W1", session: selected))
     }
 
+    @Test func pagesAndPanelsCannotRunActions() {
+        let json = #"{"cmd":"action.run","args":{"name":"toggle_sidebar"}}"#
+        let refusal = HtmlBridgeError.unsupported("action.run")
+        #expect(build(json) == .failure(refusal))
+        #expect(panelRequest(json, selected: session) == .failure(refusal))
+        let phone = HtmlBridgePanel(window: "W1", session: nil, showsSelection: false)
+        #expect(HtmlBridge.request(from: Data(json.utf8), panel: phone) == .failure(refusal))
+    }
+
     @Test func aPanelPageDefaultsToItsWindowsSelectedSessionAndNeverAnother() throws {
         let built = try panelRequest(#"{"cmd":"session.rename","args":{"name":"x"}}"#, selected: session).get()
         #expect(built.target == session.uuidString)
@@ -111,6 +125,7 @@ struct HtmlBridgeTests {
                #"{"cmd":"workspace.delete","target":" "}"#, #"{"cmd":"workspace.delete","target":"active","args":{"window":"W1"}}"#,
                #"{"cmd":"workspace.flag","target":"root"}"#, #"{"cmd":"session.move","target":"9C41","args":{"workspace":"active"}}"#,
                #"{"cmd":"session.companion.promote","target":"9C41","args":{"workspace":"active"}}"#,
+               #"{"cmd":"workspace.new","args":{"after":"active"}}"#,
                #"{"cmd":"msg.send","args":{"body":"x","all":true,"workspace":"active"}}"#,
                #"{"cmd":"msg.send","target":"9C41","args":{"body":"x","all":true,"workspace":"root"}}"#] {
             guard case .failure(.unnamedWorkspace) = phone(json) else { Issue.record("must be refused: \(json)"); continue }

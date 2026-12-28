@@ -52,10 +52,14 @@ paths:
   extension in `Keymap.opener(forFile:)`. It shares `parseCommandOptions` with `command`, refuses `--repeat`, a
   chord and any `{AGT_` token, because its shell text runs verbatim with context in the environment only.
   `keymap.list` carries it as `openers`, omitted when none.
-- `LinkPolicy.openerFile(for:source:intent:)` is the local gate for an `open` rule: a `.detected` source (ghostty's
+- `LinkPolicy.openerFile(for:origin:source:intent:)` is the local gate for an `open` rule: a `.pane` or `.scratch`
+  origin (a HUD, program overlay or quick terminal click also routes to `.reveal`, so the route cannot tell it
+  apart), a `.detected` source (ghostty's
   UNKNOWN kind during a real mouse release), `.normal` intent (the browser and reveal intents keep their routes,
-  whatever chord produced them), an image, markdown, text, document or pdf route, and a regular file by
-  `BoundedFile.check`. An OSC 8 target the program chose and a non-regular file keep the built-in route.
+  whatever chord produced them), a route naming a local file, `.reveal` included, and a regular file by
+  `BoundedFile.check`. `FileOpener.takesTarget` also makes the rule name the file a symlink ends at, since the
+  program follows the link. A click that fails any of these keeps the built-in route. The older
+  `openerFile(for:source:intent:)` takes page routes only and stays for agterm-linux.
   `ActionRunner.runOpener` names the clicked pane by exact slot membership, since a closed split's
   retained view keeps its session pointer. A remote pane's click takes the snapshot path in [[control-api]].
 - `|` is the top separator tier: it splits a chord token into alternatives, `>` splits a sequence into
@@ -107,7 +111,7 @@ paths:
   only a seeded file: see `StockMenuChordTests` and
   `ActionRunnerTests.testKeymapReloadRebindsTheBuiltinAlternatives`.
 - `KeyboardMonitor` owns the local event monitor, timers and physical key ownership.
-  Ctrl-Tab and physical Ctrl-1/2 run before editor and repeat checks. If Control joins a held key,
+  Ctrl-Tab runs before editor and repeat checks. If Control joins a held Tab,
   consume the matching repeat without claiming the release. Control release commits a switch and still reaches AppKit.
   `KeybindEngine` matches all other bindings, including menu shortcuts, through one `KeybindMatcher`.
   Leaders expire after 1.5 seconds. Terminal takeover and question handback claim presses through
@@ -218,17 +222,21 @@ paths:
   dropped still dies. That is the price of determinism — never add a recovery pass, a fixpoint or a
   re-derivation to reclaim it. Only the offender a diagnostic quotes
   follows file order, where a bind conflicts with several.
-  `isReservedMonitorChord` covers control+tab with any extra modifiers and control+1/2 with Control alone,
-  anywhere in a leader, and also rejects built-in maps.
+  `isSwitcherChord` reserves Ctrl-Tab with any extra modifiers anywhere in a map or command.
+  The public `isReservedMonitorChord` also names Ctrl-1/2 and has no caller here: agterm-linux refuses
+  keymap lines by it, so keep its answer.
   Standard menu items such as ⌘Q/⌘C/⌘, remain AppKit's responsibility.
 - `Action.defaultChord` supplies the primary default. Physical Ctrl-1/2 (key codes 18/19)
-  resolve directly to pane actions in `KeyboardMonitor`, independently of the configured shortcuts.
+  focus panes on a fresh press only when the matcher misses. A disabled or yielded action still
+  counts as a match. Editors only check whether a binding starts with the chord. `keymap list`
+  includes the active fallbacks in pane action alternatives using the current layout.
   Undo Close and Toggle Full Screen have no menu equivalent.
   The monitor and the menu both hold every other primary, and the monitor runs it first, when enabled, while a terminal has focus.
   Its chords come from `keymap.conf` only: a macOS App Shortcuts override is ignored there by decision,
   also when it gives the chord to another agterm item.
-- `Action.isRepeatable` identifies navigation and font actions that may repeat on a primary shortcut.
-  Direct F-keys and secondary shortcuts fire once per press. Repeats recheck the chord, window and action availability.
+- `Action.isRepeatable` controls every direct binding, including function keys and alternatives.
+  Only primary repeats can yield to AppKit. A held secondary step continues on a page, while
+  editors, sheets and auxiliary windows swallow its repeats. Recheck the chord, window and action availability.
   The terminal can receive the primary Reload Page shortcut when it is unavailable. The monitor
   consumes explicit alternatives and leader tails through release.
 - Write shifted symbols as `shift+<base>`: `shift+/` for `?`, `shift+=` for `+`, `shift+5` for `%`, and
@@ -275,9 +283,9 @@ paths:
   Use `key_`, as `ghostty-defaults.conf` does for `super+key_c/key_v/key_a` (issue #30).
   The `ghostty` section of `site/docs.html` documents the distinction.
 - A built-in reaches a leader only as an alternative, never as its menu equivalent: an `NSMenuItem` holds
-  exactly one key-equivalent character. Literal `+`/`>` are separators and not
-  bare tokens, but bind as `shift+=`/`shift+.`. `increase_font_size`'s stored `Chord(key:"+")` cannot
-  round-trip and prints `(not expressible)` in the starter file. Ctrl-Tab and Ctrl-1/2 are reserved. Palette custom hints use raw kitty syntax, not macOS glyphs.
+  exactly one key-equivalent character. A final `++` after modifiers denotes the literal plus key,
+  so `ctrl++` on Czech and Slovak layouts and the shipped `cmd++` round-trip through the parser.
+  Bare `+` and `>` remain separators. Ctrl-Tab is reserved. Palette custom hints use raw kitty syntax, not macOS glyphs.
 - `shortcutGlyph(for:)` over `glyphHint(for:)` is the single resolver behind built-in palette hints and
   the toolbar/sidebar tooltips. It space-joins the menu chord's glyphs and each alternative's, a sequence's
   own chords joined by `>` so a run cannot read as one chord (`⌘T ⌃␣>S`),

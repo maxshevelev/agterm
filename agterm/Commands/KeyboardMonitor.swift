@@ -17,7 +17,7 @@ final class KeyboardMonitor {
 
     fileprivate enum HeldKey {
         case swallow
-        case step(Action, Chord)
+        case step(Action, Chord, primary: Bool)
         case tail(Chord)
     }
 
@@ -115,7 +115,7 @@ final class KeyboardMonitor {
             return false
         }
 
-        // Reserved shortcuts also work in editors. If Control joins a held key,
+        // The switcher also works in editors. If Control joins a held key,
         // handle the repeat but leave the release with whoever got the press.
         let cycle = code == Self.tabKey && event.modifierFlags.contains(.control)
         if cycle || (code == Self.escapeKey && switcher.isActive) {
@@ -128,17 +128,14 @@ final class KeyboardMonitor {
             }
             return true
         }
-        if let action = Self.reservedAction(event) {
-            resetSequence()
-            if !event.isARepeat { presses.held[code] = .swallow }
-            runner.run(action, in: window)
-            return true
-        }
         let focus = Self.focus(of: window.firstResponder)
         if focus == .textEditor { resetSequence() }
         // Yield matching menu repeats without giving up ownership of the release.
         if focus != .terminal && repeatsMenuStep(event) { return false }
-        if focus == .textEditor { return presses.held[code] != nil }
+        if focus == .textEditor {
+            if event.isARepeat { return presses.held[code] != nil }
+            return focusPaneIfUnbound(event, in: window)
+        }
         if event.isARepeat {
             guard let press = presses.held[code] else {
                 // Focus may have moved from an editor, or Command joined a held key.
@@ -155,12 +152,13 @@ final class KeyboardMonitor {
             if armed { presses.held[code] = .swallow }
             return armed
         }
-        guard let chord = event.menuChord else { return false }
+        guard let chord = event.menuChord else { return focusPaneIfUnbound(event, in: window) }
         return dispatch(chord, event: event, in: window, focus: focus)
     }
 
     private func repeatsMenuStep(_ event: NSEvent) -> Bool {
-        guard case .step(_, let chord) = presses.held[event.keyCode] else { return false }
+        // Only a primary shortcut has a menu equivalent for AppKit to handle.
+        guard case .step(_, let chord, primary: true) = presses.held[event.keyCode] else { return false }
         return event.menuChord == chord
     }
 
@@ -172,14 +170,33 @@ final class KeyboardMonitor {
         return true
     }
 
-    // Keep pane focus on the same physical keys even when the number row types symbols.
-    private static func reservedAction(_ event: NSEvent) -> Action? {
-        guard event.modifierFlags.intersection([.command, .option, .control, .shift]) == .control else { return nil }
-        switch event.keyCode {
-        case 18: return .focusLeftPane
-        case 19: return .focusRightPane
-        default: return nil
+    // Only the fallback uses physical positions. Configured shortcuts follow the active layout.
+    private static let paneKeys: [UInt16: Action] = [18: .focusLeftPane, 19: .focusRightPane]
+
+    private func focusPaneIfUnbound(_ event: NSEvent, in window: NSWindow) -> Bool {
+        guard let action = Self.paneKeys[event.keyCode],
+              event.modifierFlags.intersection([.command, .option, .control, .shift]) == .control else { return false }
+        // Editors skip dispatch, so check the first chord without starting a sequence.
+        if let chord = event.menuChord, engine.hasBinding(startingWith: chord) { return false }
+        resetSequence()
+        presses.held[event.keyCode] = .swallow
+        runner.run(action, in: window)
+        return true
+    }
+
+    /// Resolve the two physical keys on the current layout when listing shortcuts.
+    static func paneFallbacks(for keymap: Keymap) -> [Action: Chord] {
+        let engine = KeybindEngine(keymap: keymap)
+        var fallbacks: [Action: Chord] = [:]
+        for (code, action) in paneKeys {
+            let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .control, timestamp: 0,
+                                         windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "",
+                                         isARepeat: false, keyCode: code)
+            if let chord = event?.menuChord, !engine.hasBinding(startingWith: chord) {
+                fallbacks[action] = chord
+            }
         }
+        return fallbacks
     }
 
     private func isDisabledCommandShortcut(_ event: NSEvent) -> Bool {
@@ -193,7 +210,7 @@ final class KeyboardMonitor {
     private func repeatPress(_ press: HeldKey, event: NSEvent, in window: NSWindow, focus: Focus) {
         switch press {
         case .swallow: break
-        case .step(let action, let chord):
+        case .step(let action, let chord, _):
             guard event.menuChord == chord else { return }
             _ = runner.run(action, in: window)
         case .tail(let chord):
@@ -223,12 +240,12 @@ final class KeyboardMonitor {
         }
         switch result {
         case .unmatched:
-            return false
+            return focusPaneIfUnbound(event, in: window)
         case .armed:
             presses.held[code] = .swallow
             scheduleReset(after: Self.leaderTimeout)
         case .fired(let command):
-            claim(code, chord: chord)
+            claimCommandOrSequence(code, chord: chord)
             runner.runFromKeybind(command, focusedSurface: window.firstResponder as? GhosttySurfaceView)
         case .firedBuiltin(let action, let viaLeader):
             let primary = !viaLeader && settings.keymap.equivalent(for: action) == matchedChord
@@ -237,7 +254,11 @@ final class KeyboardMonitor {
                 if !viaLeader && action == .undoClose { return false }
             }
             // Claim before dispatch. An action can reload the keymap or move focus synchronously.
-            claim(code, chord: chord, primary: primary ? action : nil)
+            if viaLeader {
+                claimCommandOrSequence(code, chord: chord)
+            } else {
+                presses.held[code] = Self.directPress(action, chord: chord, primary: primary)
+            }
             switch runner.run(action, in: window) {
             case .executed: break
             case .disabled:
@@ -262,20 +283,18 @@ final class KeyboardMonitor {
     /// Record the press before the action can change focus or disable itself.
     func recordMenuAction(_ action: Action, event: NSEvent?) {
         guard let event, event.type == .keyDown, !event.isARepeat, presses.held[event.keyCode] == nil else { return }
-        presses.held[event.keyCode] = Self.primaryPress(action, chord: event.menuChord)
+        presses.held[event.keyCode] = Self.directPress(action, chord: event.menuChord, primary: true)
     }
 
-    private static func primaryPress(_ action: Action, chord: Chord?) -> HeldKey {
-        guard action.isRepeatable, let chord, !bindableFunctionKeys.contains(chord.key) else { return .swallow }
-        return .step(action, chord)
+    private static func directPress(_ action: Action, chord: Chord?, primary: Bool) -> HeldKey {
+        guard action.isRepeatable, let chord else { return .swallow }
+        return .step(action, chord, primary: primary)
     }
 
-    private func claim(_ code: UInt16, chord: Chord, primary: Action? = nil) {
+    private func claimCommandOrSequence(_ code: UInt16, chord: Chord) {
         if engine.isRepeating {
             activeTail = code
             presses.held[code] = .tail(chord)
-        } else if let primary {
-            presses.held[code] = Self.primaryPress(primary, chord: chord)
         } else {
             presses.held[code] = .swallow
         }
@@ -285,9 +304,9 @@ final class KeyboardMonitor {
         window.attachedSheet == nil && (window is QuickTerminalPanel || WindowRegistry.shared.contains(window))
     }
 
-    /// Native text pages use a read-only NSText and follow page shortcut rules.
+    /// Native text pages and the cards on them use a read-only NSText and follow page shortcut rules.
     static func editsText(_ responder: NSResponder?) -> Bool {
-        responder is NSText && !(responder is NativeTextBody)
+        responder is NSText && !(responder is NativeTextBody) && !(responder is NativeReviewTextView)
     }
 
     static func pageFocused(_ responder: NSResponder?) -> Bool {
