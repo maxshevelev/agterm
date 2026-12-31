@@ -142,6 +142,9 @@ public enum LinkOpenMode: String, Codable, Sendable, CaseIterable {
         case .overlay50: 50
         }
     }
+
+    /// pageSizePercent is the size a file's page opens at, which `browser` leaves to agterm.
+    public var pageSizePercent: Int? { self == .browser ? 95 : overlaySizePercent }
 }
 
 /// How a delivered notification bounces the Dock icon (`requestUserAttention`): `off`, `once` (one
@@ -572,9 +575,15 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var terminalInputSource: String?
     /// Raw `InputSourceMode`; nil = lock. Resolved by `effectiveInputSourceMode`.
     public var inputSourceMode: String?
-    /// htmlOverlayZoom is the page zoom every HTML overlay shows at, nil for actual size; read it through
+    /// htmlOverlayZoom is the zoom of every web page, picture and PDF, nil for actual size; read it through
     /// `effectiveHtmlOverlayZoom`.
     public var htmlOverlayZoom: Double?
+    /// viewerZoom is the size of every text viewer and review, nil for the terminal's size in Settings, or a rendered
+    /// page's own; read it through `effectiveViewerZoom`.
+    public var viewerZoom: Double?
+    /// fileListWidth is the width of the list beside a page's text, a Files page's tree or a diff review's files, nil
+    /// for the default; read it through `effectiveFileListWidth`.
+    public var fileListWidth: Double?
     /// Whether the first-launch pointer at the Help menu extras has been shown; nil/false = not yet.
     /// Written once, by the launch that shows it. See `FirstRunWelcome`.
     public var welcomeShown: Bool?
@@ -619,7 +628,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
                 htmlOverlayZoom: Double? = nil, welcomeShown: Bool? = nil, sessionInfoDisplay: String? = nil,
                 sidebarDensity: String? = nil, inputSourceMode: String? = nil, macIdleMinutes: Int? = nil,
                 pairingSshd: PairingSshd? = nil, sidebarWorkspaceWeight: String? = nil, phonesUseTheme: Bool? = nil,
-                snoozeWakeMode: String? = nil) {
+                snoozeWakeMode: String? = nil, viewerZoom: Double? = nil, fileListWidth: Double? = nil) {
+        self.viewerZoom = viewerZoom
+        self.fileListWidth = fileListWidth
         self.snoozeWakeMode = snoozeWakeMode
         self.sidebarWorkspaceWeight = sidebarWorkspaceWeight
         self.macIdleMinutes = macIdleMinutes
@@ -748,6 +759,11 @@ public struct AppSettings: Codable, Equatable, Sendable {
     /// effectiveHtmlOverlayZoom is `htmlOverlayZoom` bounded to `HtmlZoom`'s range, the only read of the setting.
     public var effectiveHtmlOverlayZoom: Double { HtmlZoom.resolve(htmlOverlayZoom) }
 
+    /// effectiveViewerZoom is `viewerZoom` bounded the same way.
+    public var effectiveViewerZoom: Double { HtmlZoom.resolve(viewerZoom) }
+
+    public var effectiveFileListWidth: Double { min(max(fileListWidth ?? 230, 140), 1200) }
+
     /// The resolved status-reset mode: the explicit `statusReset` when a KNOWN raw value, else `firstKey`.
     public var effectiveStatusReset: StatusReset {
         statusReset.flatMap(StatusReset.init(rawValue:)) ?? .firstKey
@@ -844,6 +860,13 @@ public struct AppSettings: Codable, Equatable, Sendable {
     /// background by `WindowContentView.sidebarTintWash`.
     public static func sidebarShiftAmount(strength: Int) -> Double {
         Double(min(10, max(0, strength)) - 5) * 0.06
+    }
+
+    /// sidebarShifted is an sRGB color component (0...1) of the terminal background as the sidebar shows it,
+    /// under the wash `shiftAmount` stands for.
+    public static func sidebarShifted(_ component: Double, by shiftAmount: Double) -> Double {
+        let opacity = min(1, abs(shiftAmount))
+        return component * (1 - opacity) + (shiftAmount < 0 ? opacity : 0)
     }
 
     /// Bounds a raw sidebar row-text point size to `sidebarFontSizeRange`, so a stray persisted or

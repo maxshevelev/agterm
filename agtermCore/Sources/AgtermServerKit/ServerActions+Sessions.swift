@@ -107,7 +107,7 @@ extension ServerActions {
             case .off: store.setSplitVisibility(session.id, shown: false)
             case .toggle: store.toggleSplit(session.id, axis: axis)
             }
-            if let split = session.splitPaneIdentity, !session.daemonBackedPanes.contains(split) {
+            if session.hasSplit, let split = session.splitPaneIdentity, !session.daemonBackedPanes.contains(split) {
                 let workspace = store.sessionLocation(ofSession: session.id)?.workspace
                 if let refusal = panes.start(.init(identity: split, session: session, workspace: workspace, pane: .right,
                                                    directory: session.cwd(for: .left))) {
@@ -346,7 +346,8 @@ extension ServerActions {
             return .success((scratch.identity, role))
         }
         guard let identity = session.paneIdentity(for: role) else {
-            return .refused(ControlResponse(ok: false, error: "session has no split pane"))
+            // a page row has no left terminal
+            return .refused(ControlResponse(ok: false, error: role == .right ? "session has no split pane" : "session not realized"))
         }
         guard session.daemonBackedPanes.contains(identity) else {
             return .refused(ControlResponse(ok: false, error: "session not realized"))

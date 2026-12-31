@@ -8,6 +8,11 @@ enum PaneHostIdentity {
     /// not cover every replacement; primary promotion is invalidated by its own split lifecycle changes.
     static func token(for slot: TerminalZoomSurface, in session: Session) -> String {
         _ = session.splitFocused
+        switch slot {
+        case .overlayLeft: return session.leftOverlay?.mountID.uuidString ?? "none"
+        case .overlayRight: return session.rightOverlay?.mountID.uuidString ?? "none"
+        default: break
+        }
         // a fresh attach replaces the slot's surface with nothing else observed changing
         _ = ZmxLeadBook.shared.attachments
         guard let surface = slot.surface(in: session) else { return "none" }
@@ -361,10 +366,12 @@ extension WindowContentView {
                             HtmlOverlayView(store: store, session: session, overlay: page,
                                             backgroundColor: session.overlayBackgroundColor, isActive: live,
                                             visible: live, floatsOverPanes: style.framed,
-                                            toolTipsShown: live && !chromeCovered && !session.askCoversAnyPane,
+                                            uncovered: live && !chromeCovered, asked: session.askCoversAnyPane,
                                             hideShown: shows(.overlayToggle) && session.content == .terminal,
                                             onClose: session.content == .page ? { actions.closeSession(session.id, in: store) } : nil,
                                             foreground: chromeText, background: terminalColor)
+                        } else if let panel = session.sessionPanel {
+                            sessionPanel(panel, over: session, live: live, onScreen: onScreen && shown)
                         } else {
                             TerminalView(session: session, surfaceKeyPath: \.overlaySurface,
                                          makeSurface: { makeOverlaySurface($0, nil) },
@@ -465,15 +472,15 @@ extension WindowContentView {
                     HtmlOverlayView(store: store, session: session, overlay: page,
                                     backgroundColor: session.paneOverlay(pane)?.backgroundColor, isActive: isActive,
                                     visible: deckVisible,
-                                    toolTipsShown: deckVisible && !gates.overlaid && !chromeCovered && !session.askCovers(pane),
+                                    uncovered: deckVisible && !gates.overlaid && !chromeCovered, asked: session.askCovers(pane),
                                     hideShown: shows(.overlayToggle), foreground: chromeText, background: terminalColor)
                         .overlay { paneDim(!focused, session: session, color: overlayWashColor(session, pane: pane)) }
                         .id("\(session.id.uuidString)-html-\(page.id.uuidString)")
-                } else if active {
+                } else if active, let mount = PaneOverlayMount(pane, in: session) {
                     // chromeless and translucent like the full session overlay: libghostty draws only the
                     // terminal, and the pane below is hidden so the window backing shows through.
                     TerminalView(session: session, surfaceKeyPath: pane.surfaceSlot,
-                                 makeSurface: { makeOverlaySurface($0, pane) },
+                                 makeSurface: { makeOverlaySurface($0, mount) }, paneOverlay: mount,
                                  isActive: isActive, deckVisible: deckVisible, onScreen: gates.onScreen && shown)
                         .overlay { paneDim(!focused, session: session, color: overlayWashColor(session, pane: pane)) }
                         .id("\(session.id.uuidString)-overlay-\(pane.rawValue)-\(PaneHostIdentity.token(for: pane.zoomSurface, in: session))")
@@ -594,7 +601,7 @@ struct OverlayPanelStyle: Equatable {
                                           position: .center)
             if let percent = session.overlaySizePercent, !session.overlayPoints.isEmpty {
                 style.pointSizing = PointSizing(sizePercent: percent, points: session.overlayPoints,
-                                                chrome: session.htmlOverlay?.chrome ?? 0)
+                                                chrome: session.overlayChrome)
             }
             return style
         }

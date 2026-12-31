@@ -43,11 +43,11 @@ public struct ControlDispatcher {
                 .sessionOverlayClose, .sessionOverlayResize, .sessionOverlayReload, .sessionOverlayNavigate,
                 .sessionOverlayResult, .sessionOverlaySubmit, .sessionOverlayCopy, .sessionOverlayText, .sessionOverlayPage,
                 .sessionOverlayHide, .sessionOverlayShow, .sessionOverlayToggle, .sessionOverlayFollow,
-                .sessionOverlaySearch, .sessionOverlayChanges, .sessionOverlayFiles, .sessionOverlayWrap, .sessionOverlayExpand,
+                .sessionOverlaySearch, .sessionOverlayChanges, .sessionOverlayFiles, .sessionOverlayOpenFile, .sessionOverlayDiff, .sessionOverlayWrap, .sessionOverlayExpand,
                 .sessionBackground,
                 .sessionText:
             return await dispatchSessionSurfaceCommand(request)
-        case .sessionOverlayJobRun, .sessionOverlayPageServe:
+        case .sessionOverlayJobRun, .sessionOverlayPageServe, .sessionOverlayCall:
             return await dispatchSessionOverlayCommand(request)
         case .reviewOpen, .reviewShow, .reviewNote, .reviewAnswer, .reviewSubmit, .reviewCancel, .reviewResult, .reviewMove, .reviewLater:
             return await dispatchReviewCommand(request)
@@ -566,7 +566,7 @@ public struct ControlDispatcher {
             return await dispatchSessionOverlayExpand(request)
         case .sessionOverlayOpen, .sessionOverlayClose, .sessionOverlayResize, .sessionOverlayReload,
              .sessionOverlayNavigate, .sessionOverlayResult, .sessionOverlaySubmit, .sessionOverlayCopy,
-             .sessionOverlayText, .sessionOverlayHide, .sessionOverlayShow, .sessionOverlayToggle:
+             .sessionOverlayText, .sessionOverlayHide, .sessionOverlayShow, .sessionOverlayToggle, .sessionOverlayOpenFile, .sessionOverlayDiff:
             return await dispatchSessionOverlayCommand(request)
         case .sessionBackground:
             return dispatchSessionBackground(request)

@@ -39,9 +39,37 @@ extension NativeTextPage {
         if overlay.source.reviewID.flatMap(ReviewRegistry.shared.entry) == nil { closePage?() }
     }
 
+    /// join makes the page one of a folder review's.
+    func join(_ place: FolderReviewPlace, _ revision: HtmlReplicaRevision) {
+        wire(NativeReview(place, page: self))
+        reads = place.reads(for: self, link: replica, revision: revision)
+        switch place.part {
+        case .text: textView.takesNotes = true
+        case .cards: bar.ready = false
+        case .changes: break
+        }
+    }
+
+    /// keepShown gives up a newer text, the one on screen staying.
+    func keepShown() {
+        _ = drop()
+        busy = false
+    }
+
+    /// wire puts `review` on the page.
+    func wire(_ review: NativeReview) {
+        self.review = review
+        textView.body.onSubmit = { [weak review] in review?.submitKey($0) ?? false }
+        guard review.place?.part != .changes else { return }
+        textView.cards?.close()
+        textView.cards = NativeReviewLayout(view: textView, review: review)
+        textView.body.onLine = { [weak review] in review?.clicked($0) }
+        textView.body.onHover = { [weak review] in review?.hovered($0) }
+    }
+
     // a review that cannot be read still opens, without its text, so the notes on it can be sent or thrown away
     private func loadReview() async -> Bool {
-        guard !closed, let id = overlay.source.reviewID else { return false }
+        guard !closed, let id = overlay.source.reviewID else { return review?.place != nil }
         if review?.readable == true { return true }
         guard let shown = await ShownReview.read(id, replica: replica?.review, for: review), !closed else { return false }
         if review?.readable == true { return true }
@@ -49,17 +77,12 @@ extension NativeTextPage {
         let review = NativeReview(shown.source, in: shown.holder, page: self)
         review.readable = shown.isReadable
         review.holdsWhole = replica?.review == nil
-        self.review = review
         if let replica = replica?.review {
             replica.saveScreen = { [weak review] in review?.model.handOver() }
         } else {
             ReviewRegistry.shared.setScreen(review, of: id)
         }
-        textView.cards?.close()
-        textView.cards = NativeReviewLayout(view: textView, review: review)
-        textView.body.onLine = { [weak review] in review?.clicked($0) }
-        textView.body.onHover = { [weak review] in review?.hovered($0) }
-        textView.body.onSubmit = { [weak review] in review?.submitKey($0) ?? false }
+        wire(review)
         if shown.source.review.kind == .diff {
             (review.whole, bar.whole, bar.wholeFits) = (shown.wholeFits, shown.wholeFits, shown.wholeFits)
             textView.body.onChange = { [weak review] in review?.clickedChange($0) }
@@ -92,12 +115,14 @@ extension NativeTextPage {
 
     /// reviewMarkdown lays the reviewed markdown out with the pictures copied when the review opened.
     func reviewMarkdown() async -> Result<NativeTextDocument, MarkdownDocumentRead.Failure> {
+        if review?.place != nil, let reads, case .failure(let failure) = await reads.text() { return .failure(.init(description: failure.message)) }
         guard await loadReview(), let source = review?.source, case .document(let lines, _) = source.content else { return .failure(.init(description: ReviewPageBridge.unreadable)) }
-        let text = source.text, pictures = source.pictures.document
+        let text = source.text, pictures = source.pictures.document, copied = review?.place?.read
         return .success(await Task.detached(priority: .userInitiated) {
             var document = NativeTextDocument(markdown: NativeMarkdown.parse(text, positions: true),
-                                              embedding: NativeReview.embed(pictures), links: false)
+                                              embedding: NativeReview.embed(pictures), links: .none)
             document.places = ReviewPlaces(blocks: document.markdown?.sources ?? [], source: lines)
+            document.copied = copied
             return document
         }.value)
     }
@@ -164,7 +189,7 @@ extension NativeTextPage {
 
     /// fitReviewPanel sizes the panel to `text` and its cards, 60 to 100 columns wide by the longest line.
     func fitReviewPanel(_ text: NSAttributedString) {
-        guard let review, review.source.fit, text.length > 0 else { return }
+        guard let review, review.source.fit, text.length > 0 || !review.review.cards.isEmpty else { return }
         // a diff shows its open file alone
         let text = diff == nil ? text : textView.body.attributedString()
         let font = markdown ? NSFont.systemFont(ofSize: 15 * theme.scale) : theme.font
@@ -176,8 +201,8 @@ extension NativeTextPage {
         let width = CGFloat(min(max(longest, 60), 100)) * column
         let storage = NSTextStorage(attributedString: head), layout = NSLayoutManager()
         layout.usesFontLeading = false
-        let container = NSTextContainer(size: NSSize(width: textView.wrapped ? width : .greatestFiniteMagnitude, height: .greatestFiniteMagnitude))
-        container.lineFragmentPadding = 0
+        let container = NativeTableContainer(size: NSSize(width: textView.wrapped ? width : .greatestFiniteMagnitude, height: .greatestFiniteMagnitude),
+                                             isPage: false)
         storage.addLayoutManager(layout)
         layout.addTextContainer(container)
         layout.ensureLayout(for: container)
@@ -196,7 +221,7 @@ extension NativeReview {
 
     /// layOut is the work of laying the reviewed text or patch out, for a task off the main actor.
     func layOut(expand: Bool) -> @Sendable () -> NativeTextDocument {
-        let text = source.text, path = review.path
+        let isCards = place?.part == .cards, text = isCards ? "" : source.text, path = place?.path ?? review.path, copied = place?.read
         guard case .patch(let patch) = source.content else {
             return {
                 var document = NativeTextDocument(text: text, path: path, log: false, expand: expand)
@@ -205,7 +230,8 @@ extension NativeReview {
                     let shown = text.replacingOccurrences(of: "\u{1B}", with: "\u{241B}")
                     document = NativeTextDocument(text: shown, path: path, log: false, expand: expand)
                 }
-                document.places = ReviewPlaces(count: document.lines.lineCount, records: document.records)
+                document.places = isCards ? nil : ReviewPlaces(count: document.lines.lineCount, records: document.records)
+                document.copied = copied
                 return document
             }
         }

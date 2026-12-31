@@ -16,15 +16,15 @@ extension Session {
     /// reviewIndicator is the block the oldest open review puts on the session, nil with none.
     var reviewIndicator: AgentIndicator? {
         guard let review = openReviews.first else { return nil }
-        let role: StatusPane? = review.pane.flatMap { $0 == splitPaneIdentity ? .right : $0 == paneIdentity ? .left : nil }
+        let role: StatusPane? = review.pane.flatMap { $0 == splitPaneIdentity ? .right : $0 == terminalIdentity ? .left : nil }
         return AgentIndicator(status: .blocked, blink: true, statusPane: role)
     }
 
     /// reviewSlot is the slot a review of `pane` belongs in; `.some(nil)` is the whole session, nil a pane that is gone.
     func reviewSlot(_ pane: UUID?) -> OverlayPane?? {
         guard let pane else { return .some(nil) }
-        if pane == splitPaneIdentity { return .some(.right) }
-        return pane == paneIdentity ? .some(.left) : nil
+        if pane == openSplitIdentity { return .some(.right) }
+        return pane == terminalIdentity ? .some(.left) : nil
     }
 
     /// holdsReview says whether the slot `pane` names, the session's for nil, holds a review here or on another screen.
@@ -51,10 +51,16 @@ extension Session {
 extension AppStore {
     /// openReview saves `source` as a new review and shows it over `pane`, or over the whole session, which turns blocked.
     public func openReview(_ source: ReviewSource, in sessionID: UUID, pane: OverlayPane?, sizePercent: Int? = nil) -> Result<UUID, ReviewOpenError> {
-        guard let session = session(withID: sessionID) else { return .failure(ReviewOpenError(message: "no such session")) }
+        guard let session = session(withID: sessionID) else {
+            source.discard()
+            return .failure(ReviewOpenError(message: "no such session"))
+        }
         let id = source.review.id
-        let identity = pane.flatMap { $0 == .right ? session.splitPaneIdentity : session.paneIdentity }
-        guard pane == nil || identity != nil else { return .failure(ReviewOpenError(message: PaneOverlayError.paneNotVisible)) }
+        let identity = pane.flatMap { $0 == .right ? session.splitPaneIdentity : session.terminalIdentity }
+        guard pane == nil || identity != nil else {
+            source.discard()
+            return .failure(ReviewOpenError(message: PaneOverlayError.paneNotVisible))
+        }
         let place = ReviewPlace(session: sessionID, pane: identity, window: windowID, sizePercent: sizePercent, fit: source.fit)
         do {
             try ReviewRegistry.shared.create(source, place: place)
@@ -71,7 +77,7 @@ extension AppStore {
             session.statusRestored = false
             session.openReviews.append(SessionReview(id: id, pane: identity))
         }
-        if !wasBlocked { notePhoneWaiting(session, pane: identity ?? session.paneIdentity, blocked: true) }
+        if !wasBlocked, let waiting = identity ?? session.terminalIdentity { notePhoneWaiting(session, pane: waiting, blocked: true) }
         ReviewRegistry.shared.announceOpened(id)
         return .success(id)
     }

@@ -61,7 +61,7 @@ extension ControlDispatcher {
         let page: HtmlSource
         switch overlayContent(command: args?.command ?? "", args: args) {
         case .rejected(let response): return .rejected(response)
-        case .program, .page(.image), .page(.text), .page(.pdf): return .reject(needsPage)
+        case .program, .page(.image), .page(.text), .page(.pdf), .page(.files): return .reject(needsPage)
         case .page(let source): page = source
         }
         if args?.pane != nil || args?.sizePercent != nil || args?.width != nil || args?.height != nil {
@@ -76,7 +76,7 @@ extension ControlDispatcher {
             command: "", cwd: nil, wait: false, sizePercent: nil, backgroundColor: args?.color,
             follow: args?.follow ?? false, pane: nil, page: page, navigation: args?.navigation ?? false,
             javascript: args?.javascript ?? false, acceptFiles: args?.acceptFiles ?? false, chromeless: args?.chromeless ?? false,
-            persistent: args?.persistent ?? false, browse: args?.browse ?? false))
+            persistent: args?.persistent ?? false, browse: args?.browse ?? false, ctrlTab: args?.ctrlTab ?? false))
     }
 
     /// CompanionMove is a validated `session.companion.move`: the new parent and the slot in its group, nil appending.

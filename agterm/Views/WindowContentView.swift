@@ -27,8 +27,8 @@ struct WindowContentView: View {
     let library: WindowLibrary
     let makeSurface: (Session) -> GhosttySurfaceView
     let makeSplitSurface: (Session) -> GhosttySurfaceView
-    /// nil builds the session-wide overlay surface, `left`/`right` the pane-scoped one reading that pane's slot.
-    let makeOverlaySurface: (Session, OverlayPane?) -> GhosttySurfaceView
+    let makeOverlaySurface: (Session, PaneOverlayMount?) -> GhosttySurfaceView
+    let makePanelSurface: (Session, SessionPanel.Pane) -> GhosttySurfaceView
     let makeScratchSurface: (Session) -> GhosttySurfaceView
     let captureOnExit: AppDelegate.ExitCapture?
     let actions: AppActions
@@ -385,6 +385,7 @@ struct WindowContentView: View {
             .overlay {
                 Color.clear
                     .frame(width: 12)
+                    .background(SidebarHandle())
                     .contentShape(Rectangle())
                     // per MOVE, not just on entry: the handle overhangs the terminal, whose surface re-asserts
                     // its own shape on every move, and one set on entry cannot hold against it (issue #324).

@@ -65,7 +65,7 @@ extension AppStore {
         else { return .local }
         let replaces = options.forwarded && holdsHiddenClickedRemotePage(pane, in: session)
         guard session.remoteOverlays.slot(pane) == nil || replaces, !localOverlayHolds(pane, in: session) else { return .slotTaken }
-        let identity = pane.map { $0 == .right ? session.splitPaneIdentity : session.paneIdentity }
+        let identity = pane.map { $0 == .right ? session.splitPaneIdentity : session.terminalIdentity }
         if case .some(nil) = identity { return .paneMissing }
         guard presentsRemotely(session, paneIdentity: identity.flatMap { $0 }) else { return .local }
         let needs = RemotePageNeeds(source: source, log: overlay.textLog != nil, accepts: overlay.acceptFiles)
@@ -125,7 +125,7 @@ extension AppStore {
                          browse: overlay.browse, persistent: overlay.persistent, backgroundColor: backgroundColor,
                          pane: pane.map { .identity($0) }, sizePercent: sizePercent, points: points, follow: follow,
                          markdownLinks: overlay.markdownLinks, textLog: overlay.textLog, acceptFiles: overlay.acceptFiles, fileDrops: overlay.fileDrops,
-                         esc: overlay.esc)
+                         esc: overlay.esc, ctrlTab: overlay.ctrlTab)
     }
 
     /// sendPageRequest offers `request` to viewer `owner` as that viewer can show it: one that predates links gets the
@@ -176,7 +176,9 @@ extension AppStore {
 
     /// textSeed is the text state viewer `owner` opens `overlay` with; one that predates table columns gets no expand for
     /// a CSV or TSV page, which it would report back while showing the file raw.
+    /// A Files page asks for its state itself, once the page is its own.
     func textSeed(_ overlay: HtmlOverlay, owner: Int) -> PresentationTextState? {
+        guard overlay.source.folderRoot == nil else { return nil }
         var seed = Self.textState(overlay, markdown: true)
         if overlay.isTable, presentationHub?.supports(PresentationHub.pageTableKind, owner: owner) != true { seed?.expand = nil }
         return seed
@@ -205,6 +207,7 @@ extension AppStore {
             else { return }
             var changed = false
             session.remoteOverlays.updatePage(state.page) { changed = $0.apply(state) }
+            if let change = state.folderChange, let place = slot.page?.overlay.folderPlace { FilePlaces.shared?.take(change, at: place) }
             if let page = session.remoteOverlays.slot(job: state.page)?.page, let review = page.overlay.source.reviewID {
                 ReviewRegistry.shared.setPanel(of: review) { $0.hidden = page.effectiveHidden }
             }
@@ -243,6 +246,17 @@ extension AppStore {
         default:
             break
         }
+    }
+
+    public func presentedPageSlot(_ page: UUID) -> HtmlOverlaySlot? {
+        for workspace in workspaces {
+            for session in workspace.sessions {
+                guard let slot = session.remoteOverlays.slot(job: page.uuidString), slot.page?.overlay.id == page,
+                      let owner = slot.owner, presentationHub?.isConnected(owner: owner) == true else { continue }
+                return (session, slot.pane, workspace.id)
+            }
+        }
+        return nil
     }
 
     /// claimRemotePage admits the page channel `token` names: unclaimed, inside its deadline, and still held by
@@ -326,7 +340,7 @@ extension AppStore {
     /// pageRecipient is the token of the viewer a page in `pane`'s slot goes to, nil when it opens on this Mac. `log` and
     /// `accepts` are what that page needs.
     public func pageRecipient(_ session: Session, pane: OverlayPane?, log: Bool = false, accepts: Bool = false) -> Int? {
-        let identity = pane.map { $0 == .right ? session.splitPaneIdentity : session.paneIdentity }
+        let identity = pane.map { $0 == .right ? session.splitPaneIdentity : session.terminalIdentity }
         if case .some(nil) = identity { return nil }
         return remoteRecipient(session, paneIdentity: identity.flatMap { $0 }, for: .page(RemotePageNeeds(log: log, accepts: accepts)))
     }
@@ -369,8 +383,25 @@ extension AppStore {
         case .document(let path): return .document(path: path)
         case .pdf(let path): return .pdf(path: path)
         case .review(let id, let title, let format): return .review(id: id, title: title, format: format)
+        case .files(let root): return .folder(root: root)
         case .replica, .unreadable: return nil
         }
+    }
+
+    /// folderRoot is the folder Files page `page`, handed to a viewer, showed last.
+    func folderRoot(_ page: UUID) -> String? { remotePage(page)?.page.overlay.filesRoot }
+
+    /// startFolder is how the viewer showing Files page `page` opens it, its changes from then on remembered at `place`.
+    func startFolder(_ page: UUID, at place: FolderPlace) -> FolderStart? {
+        guard let (session, held) = remotePage(page) else { return nil }
+        session.remoteOverlays.updatePage(page.uuidString) { $0.overlay.folderPlace = place }
+        return FolderStart(held.overlay, at: place, places: FilePlaces.shared)
+    }
+
+    private func remotePage(_ page: UUID) -> (session: Session, page: RemotePage)? {
+        workspaces.flatMap(\.sessions).lazy.compactMap { session in
+            session.remoteOverlays.slot(job: page.uuidString)?.page.map { (session, $0) }
+        }.first
     }
 
     /// remotePageClaimToken is the token page `page` is offered under now, nil when this store holds no such page.

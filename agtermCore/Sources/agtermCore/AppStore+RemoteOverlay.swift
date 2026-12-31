@@ -46,7 +46,7 @@ extension AppStore {
         guard let hub = presentationHub, let jobs = overlayJobs, hub.subscriberCount(session: sessionID) > 0 || headless,
               let session = session(withID: sessionID) else { return .notPresented }
         guard session.remoteOverlays.slot(pane) == nil, !localOverlayHolds(pane, in: session) else { return .slotTaken }
-        let identity = pane.map { $0 == .right ? session.splitPaneIdentity : session.paneIdentity }
+        let identity = pane.map { $0 == .right ? session.splitPaneIdentity : session.terminalIdentity }
         if case .some(nil) = identity { return .paneMissing }
         let owner = remoteRecipient(session, paneIdentity: identity.flatMap { $0 }, for: .overlay)
         guard owner != nil || headless else { return .notPresented }
@@ -295,6 +295,9 @@ extension AppStore {
         for slot in session.overlayReplicas { closeReplicaOverlay(slot.replica.job, forSession: session.id) }
         stopRemoteStream(of: session)
         closeReplicaPages(of: session)
+        // an undo would bring the panel back over a session it kept leading meanwhile
+        if session.sessionPanel != nil { releaseOverlay(of: session) }
+        if session.remoteHost != nil { onAttachedRowLeft.map { $0(session.id) } ?? closePanels(through: session.id) }
     }
 
     /// stopRemoteStream ends the presentation stream of an attached row that is going away. Call it before the row's
@@ -310,6 +313,7 @@ extension AppStore {
         guard !slots.isEmpty else { return nil }
         return slots.map {
             ControlRemoteOverlayNode(pane: $0.pane?.rawValue, sizePercent: $0.sizePercent, pageID: $0.page?.overlay.id.uuidString,
+                                     session: $0.panel?.session.uuidString,
                                      device: $0.owner.flatMap { presentationHub?.device(owner: $0) }?.rawValue)
         }
     }
@@ -325,7 +329,8 @@ extension AppStore {
     }
 
     func localOverlayHolds(_ pane: OverlayPane?, in session: Session) -> Bool {
-        guard let pane else { return session.coverOverlayActive }
+        // a page row has no room for a cover, its page here or still to come
+        guard let pane else { return session.content == .page || session.coverOverlayActive }
         return session.paneOverlay(pane) != nil
     }
 

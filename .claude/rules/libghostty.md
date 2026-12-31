@@ -386,6 +386,13 @@ paths:
 - Chrome that paints its own cursor must re-assert per move and per drag tick, then again on the next
   runloop turn re-reading live hover state: a replacement lands after a synchronous `.set()` returns, and a
   deferred pass that captured hover instead strands the shape over live terminal.
+- A native page's controls set their pointer per move through `pointer(_:)` (`PagePointer.swift`), on the one view that takes the
+  click.
+  `pointerStyle` and cursor rects lose to the page's text view, and two nested setters flicker.
+  Hidden and covered pages get the moves too: ask the page (`takesPointer`, `viewUnderPointer`), never the window.
+  What covers only part of a page (an ask, a divider, the sidebar handle) is asked per point in `isUnderChrome`; `takesPointer` is for the whole page.
+  Only a real mouse shows this: hosted tests' synthetic events do not reach the hover tracking.
+  Post `CGEvent` moves over a Debug window with a second session open and read `NSCursor.currentSystem`.
 - Reproduce manually with stacked sessions and `printf '\033]22;crosshair\007'`. What libghostty asks for
   and what the divider paints are both verified by eye.
 
@@ -427,6 +434,17 @@ paths:
   font-increase case when moving it, and check `minimum_zig_version` in `build.zig.zon` against
   `ZIG_FORMULA`, which zmx shares: the compiler is part of zmx's stamp and cache keys, so a jump
   rebuilds zmx too.
+- ghostty and zmx reach packages whose own manifests name codeberg.org, which agterm must not use (`CLAUDE.md`).
+  `scripts/ghostty-patches/0007` and `scripts/zmx-patches/0016` list each one in the root `build.zig.zon` under
+  the same hash and another URL, and zig then never asks for the nested one.
+  The entry must not be `.lazy`: zig 0.17 replaces a lazy entry with the nested URL.
+  A pin move that changes a hash brings codeberg.org back with no error while the site answers.
+  So after a move, before anything is staged from it, run `scripts/setup.sh --zmx-only`, `scripts/setup.sh` and
+  `scripts/setup-ios.sh` in that order, each with its own new `ZIG_GLOBAL_CACHE_DIR` and with a
+  `DYLD_INSERT_LIBRARIES` library whose `getaddrinfo` refuses codeberg.org.
+  A matching stamp makes a script exit without building, and a shared cache hides a package one manifest lacks.
+  `zig build --fetch=needed` is not enough: it skips lazy packages and whatever their manifests name.
+  Start the scripts with Homebrew's `bash`: macOS drops that variable from `/bin/bash` and `env`.
 - `.ghostty-build-stamp` records the revision and patch digest the staged artifacts came from
   and is what decides a rebuild.
   Presence alone would serve an xcframework built from a different rev silently, so a `GHOSTTY_REV`

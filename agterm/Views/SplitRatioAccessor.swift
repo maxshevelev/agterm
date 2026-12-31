@@ -13,6 +13,12 @@ extension NSView {
         }
         return nil
     }
+
+    // ask this split because a window hit can reach another session's divider
+    func isOnSplitDivider(at pointInWindow: NSPoint) -> Bool {
+        guard let split = enclosingSplitView(), let parent = split.superview else { return false }
+        return split.hitTest(parent.convert(pointInWindow, from: nil)) === split
+    }
 }
 
 /// Bridges to the AppKit `NSSplitView` under SwiftUI's `HSplitView`/`VSplitView` to (1) persist and restore the split
@@ -49,6 +55,8 @@ extension NSView {
 /// session's split and clipped by (2)'s mask exactly as AppKit's divider is.
 struct SplitRatioAccessor: NSViewRepresentable {
     let session: Session
+    /// ratio is where the split's fraction lives: the session's own, or that of the panel over it.
+    var ratio: ReferenceWritableKeyPath<Session, Double?> = \.splitRatio
     let titlebarHeight: CGFloat
     let dividerColor: NSColor
     let suspended: Bool
@@ -60,7 +68,7 @@ struct SplitRatioAccessor: NSViewRepresentable {
     let onPersist: () -> Void
 
     func makeNSView(context: Context) -> SplitProbeView {
-        let view = SplitProbeView(session: session)
+        let view = SplitProbeView(session: session, ratio: ratio)
         view.onPersist = onPersist
         view.titlebarHeight = titlebarHeight
         view.deckTop = context.environment.terminalDeckTop
@@ -80,6 +88,7 @@ struct SplitRatioAccessor: NSViewRepresentable {
 
     final class SplitProbeView: NSView {
         private let session: Session
+        private let ratioPath: ReferenceWritableKeyPath<Session, Double?>
         var onPersist: (() -> Void)?
         /// Top strip (in points) to clip the split's divider out of; updated on a toolbar-mode change.
         var titlebarHeight: CGFloat = 0 { didSet { if titlebarHeight != oldValue { updateDividerClip() } } }
@@ -128,8 +137,9 @@ struct SplitRatioAccessor: NSViewRepresentable {
         /// The physical primary button, system-wide; replaceable because a real click elsewhere answers it too.
         var primaryButtonDown: () -> Bool = { NSEvent.pressedMouseButtons & 1 != 0 }
 
-        init(session: Session) {
+        init(session: Session, ratio: ReferenceWritableKeyPath<Session, Double?> = \.splitRatio) {
             self.session = session
+            ratioPath = ratio
             super.init(frame: .zero)
         }
 
@@ -166,7 +176,7 @@ struct SplitRatioAccessor: NSViewRepresentable {
             guard !restored else { return }
             guard axisLength(of: split) > 1 else { return } // wait for a real extent
             // a never-set ratio is seeded rather than left to the mount, which is uneven in content space
-            let ratio = session.splitRatio ?? AppStore.splitRatioDefault
+            let ratio = session[keyPath: ratioPath] ?? AppStore.splitRatioDefault
             // marked applied BEFORE the move: `setPosition` posts `didResizeSubviews` synchronously, and
             // `rearmOnGeometryChange` would otherwise re-arm off the very geometry this pass is applying.
             restored = true
@@ -174,7 +184,7 @@ struct SplitRatioAccessor: NSViewRepresentable {
             restoredNativeTop = split.safeAreaInsets.top
             restoredAxisLength = axisLength(of: split)
             split.setPosition(dividerPosition(for: ratio, in: split), ofDividerAt: 0)
-            session.splitRatio = ratio
+            session[keyPath: ratioPath] = ratio
         }
 
         private func geometryChanged(in split: NSSplitView) -> Bool {
@@ -381,7 +391,7 @@ struct SplitRatioAccessor: NSViewRepresentable {
         /// exactly as they do for a control-driven ratio. Persist straight away: this is one discrete action,
         /// not the drag stream `capture()` debounces.
         private func resetToEvenSplit() {
-            session.splitRatio = AppStore.splitRatioDefault
+            session[keyPath: ratioPath] = AppStore.splitRatioDefault
             applyRatio()
             saveWorkItem?.cancel()
             onPersist?()
@@ -393,7 +403,7 @@ struct SplitRatioAccessor: NSViewRepresentable {
         /// hold one, and there the near-equal guard is what skips the write.
         private func applyRatio() {
             guard !suspended else { restored = false; return }
-            guard let split = splitView, let ratio = session.splitRatio else { return }
+            guard let split = splitView, let ratio = session[keyPath: ratioPath] else { return }
             let total = axisLength(of: split)
             // no real extent yet (mid-relayout): re-arm the one-shot `layout()` restore so it applies the
             // new fraction on the next pass instead of leaving the model ahead of the divider.
@@ -474,8 +484,8 @@ struct SplitRatioAccessor: NSViewRepresentable {
             guard dividerDragging else { return }
             guard let ratio = contentRatio(in: split) else { return }
             guard ratio > AppStore.splitRatioMin, ratio < AppStore.splitRatioMax else { return }
-            if let current = session.splitRatio, abs(current - ratio) < 0.004 { return }
-            session.splitRatio = ratio
+            if let current = session[keyPath: ratioPath], abs(current - ratio) < 0.004 { return }
+            session[keyPath: ratioPath] = ratio
             // persist shortly after the drag settles (debounced) so a force-quit keeps it too, symmetric
             // with the sidebar width; coalesces the many resize ticks of one drag into a single save().
             saveWorkItem?.cancel()

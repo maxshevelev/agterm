@@ -75,6 +75,7 @@ final class SettingsModel {
         applyFlaggedViewLayout()
         GhosttyApp.shared.setSessionInfoDisplay(settings.effectiveSessionInfoDisplay)
         applyHtmlOverlayZoom()
+        applyFileListWidth()
         TerminalInputSource.shared.setTarget(settings.terminalInputSource, mode: settings.effectiveInputSourceMode)
         ensureStarterKeymap()
         loadKeymap()
@@ -368,11 +369,13 @@ final class SettingsModel {
     func setConfirmQuit(_ value: Bool?) { settings.confirmQuit = value; try? save() }
     /// Persist whether GUI closes use the short undo grace period. nil = on; false = close immediately.
     func setCloseGraceUndoEnabled(_ value: Bool?) { settings.closeGraceUndoEnabled = value; try? save() }
-    /// stepHtmlOverlayZoom moves every HTML page's zoom by a font binding action and persists it. Saves and
-    /// mirrors only: no chrome or config depends on it.
-    func stepHtmlOverlayZoom(_ action: String) {
-        guard let zoom = HtmlZoom.applying(fontAction: action, to: settings.effectiveHtmlOverlayZoom) else { return }
-        settings.htmlOverlayZoom = zoom == 1 ? nil : zoom
+    /// stepZoom moves the size `page` shares, the text viewers' or the web pages', by a font binding action and
+    /// persists it. Saves and mirrors only: no chrome or config depends on it.
+    func stepZoom(_ action: String, of page: HtmlOverlay) {
+        let text = page.shown.kind.isText
+        let shown = text ? settings.effectiveViewerZoom : settings.effectiveHtmlOverlayZoom
+        guard let zoom = HtmlZoom.applying(fontAction: action, to: shown) else { return }
+        settings[keyPath: text ? \AppSettings.viewerZoom : \.htmlOverlayZoom] = zoom == 1 ? nil : zoom
         try? save()
         applyHtmlOverlayZoom()
     }
@@ -818,7 +821,15 @@ final class SettingsModel {
     }
 
     private func applyHtmlOverlayZoom() {
-        HtmlOverlayRegistry.shared.setZoom(settings.effectiveHtmlOverlayZoom)
+        HtmlOverlayRegistry.shared.setZoom(settings.effectiveHtmlOverlayZoom, viewers: settings.effectiveViewerZoom)
+    }
+
+    private func applyFileListWidth() {
+        ListWidth.shared.stored = settings.effectiveFileListWidth
+        ListWidth.shared.save = { [weak self] in
+            self?.settings.fileListWidth = $0
+            try? self?.save()
+        }
     }
 
     private func applyAutoHideSidebarInactiveWindows() {
@@ -861,6 +872,7 @@ final class SettingsModel {
         GhosttyApp.shared.setSidebarFontSize(settings.effectiveSidebarFontSize)
         GhosttyApp.shared.setSidebarDensity(settings.effectiveSidebarDensity)
         GhosttyApp.shared.setSidebarWorkspaceWeight(settings.effectiveSidebarWorkspaceWeight)
+        ListRows.shared.fontSize = GhosttyApp.shared.sidebarFontSize
     }
 
     private func applyInterfaceFontSize() {
@@ -911,8 +923,8 @@ final class SettingsModel {
             .compactMap { library.store(for: $0) }
             .flatMap(\.workspaces)
             .flatMap(\.sessions)
-            .flatMap { [$0.surface, $0.splitSurface, $0.scratchSurface, $0.overlaySurface, $0.leftOverlaySurface,
-                        $0.rightOverlaySurface] }
+            .flatMap { [$0.surface, $0.splitSurface, $0.scratchSurface, $0.overlaySurface, $0.overlaySplitSurface,
+                        $0.leftOverlaySurface, $0.rightOverlaySurface] }
             .compactMap { $0 as? GhosttySurfaceView }
         views += [QuickTerminalController.shared.currentSurface()].compactMap { $0 }
         return views

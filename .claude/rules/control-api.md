@@ -281,7 +281,7 @@ renumbering. Do not reintroduce a count anywhere.
   `.scratch`, `.focus`, `.resize`, `.go`, `.copy`, `.paste`, `.paste.text`, `.selectall`, `.text`, `.search`, `.status`,
   `.flag`, `.snooze`, `.unsnooze`, `.tint`, `.info`, `.progress`, `.seen`, `.restore`, `.restart`, `.background`, `.overlay.open`, `.overlay.close`, `.overlay.resize`,
   `.overlay.reload`, `.overlay.navigate`,
-  `.overlay.result`, `.overlay.submit`, `.overlay.copy`, `.overlay.text`, `.overlay.page`, `.overlay.job.run`, `.overlay.page.serve`, `.overlay.hide`,
+  `.overlay.result`, `.overlay.submit`, `.overlay.copy`, `.overlay.text`, `.overlay.page`, `.overlay.call`, `.overlay.job.run`, `.overlay.page.serve`, `.overlay.hide`,
   `.overlay.show`, `.overlay.toggle`, `.overlay.follow`, `.overlay.search`, `.overlay.changes`, `.overlay.files`, `.overlay.wrap`, `.overlay.expand`,
   `.hud.open`, `.hud.update`,
   `.hud.close`
@@ -551,7 +551,7 @@ It reads `lastAppliedIsDark`. Refuse it outside XCUITest; provide no CLI or skil
   spawns, the deck mounting every session, and takes no focus: `deckActive` gates the grab.
   `ControlActions` keeps the four-argument requirement and defaults the `follow:` overload to it.
 - `session.focus primary|split|left|right|top|bottom|other` requires an existing split and works shown or
-  hidden. The pane is positional; read `splitFocused`.
+  hidden. The pane is positional; read `splitFocused`. Over a session panel it and `session.resize` act on the panel (see its bullet).
 - `session.resize` accepts exactly one absolute ratio or one relative
   `--grow-left|right|primary|split|top|bottom` delta, defaulting an unset ratio to 0.5. Require a split,
   clamp through store limits, persist, then post the object-scoped live-divider notification. Hidden split
@@ -675,8 +675,8 @@ It reads `lastAppliedIsDark`. Refuse it outside XCUITest; provide no CLI or skil
   `ControlServer.duplicateCompanion` plans every pane through `ForegroundProcess.replayObservation` and host-free
   `DuplicateReplay` from one fresh leader scan before creating anything; `AppStore.duplicateAsCompanion` then
   stores each program as `initialCommand`/`splitInitialCommand`, so it runs as a `--command` pane does, ungated by
-  restore mode. It stores them only after the copy and its split exist, rewriting the source's session id, pane ids
-  and their zmx daemon names to the copy's: an argv carrying its own pane identity, as a codex started with
+  restore mode. It allocates the split's pane id first, rewrites the source's session id, pane ids and their zmx
+  daemon names in both commands to the copy's, and only then opens the split: an argv carrying its own pane identity, as a codex started with
   `shell_environment_policy.set.AGTERM_SESSION_ID` does, otherwise addresses the source. Outside Live the command runs on the GUI PATH, so a program not started by absolute path is copied by
   the path it was started from: the first entry of its own PATH (read from the same `KERN_PROCARGS2` blob as its
   argv) resolving to the `proc_pidpath` image, else its first executable entry (a version manager's shim re-execs
@@ -718,6 +718,11 @@ It reads `lastAppliedIsDark`. Refuse it outside XCUITest; provide no CLI or skil
   route and agterm-server's `pageRowRefusal`, covering the socket and a page's bridge.
   It judges `surface.zoom`/`surface.cursor` only for an explicit target, since their `active` means the
   window's zoom target, and never refuses a zoom hide, which stays idempotent.
+- `AppStore.htmlPagePlace` says where a page UUID sits: a page row's `base`, a `sessionCover` or a `pane`.
+  Ask it, not `pane == nil`, whether closing the page closes a row, and ask again after any wait.
+  The store refuses a cover or split on a page row even before its page arrives.
+- A page row has no terminal: route by `Session.terminalIdentity`, nil there. `paneIdentity` stays non-optional for
+  agterm-linux and answers a page row with an identity nothing resolves.
 - `AppStore.closeOverlay` on a page session closes the session before slot teardown; the strip X and ⌘W go
   through `AppActions.closeSession`, so they keep the close confirmation and the grace-period undo.
 - A local page row is saved with a `PageSnapshot` (file, URL or markdown file, its options) once its page is placed, so the
@@ -771,6 +776,8 @@ It reads `lastAppliedIsDark`. Refuse it outside XCUITest; provide no CLI or skil
   the read-back; what the field does with its value still reads back where it lands, as a text page's Find query
   does in `htmlOverlays[].text.search.query`.
 - `insert.submit` (CLI `insert --submit`) is `insert` into a page and then a Return key press in the same field.
+  In a review's note, reply or answer it is ⌘↵, which saves that one text; Return there only adds a line.
+  An editor takes ⌘↵ only as a key equivalent, so the press offers it to the window that way first, as `NSApplication` does.
   It is a command of its own because an older app drops an unknown field and would type without submitting.
   It takes a page only, never an ask: Return in a one-line ask answers it with its highlighted button.
   The Return goes out only after the text is confirmed and the window, page and focus checks passed once more.
@@ -899,6 +906,27 @@ It reads `lastAppliedIsDark`. Refuse it outside XCUITest; provide no CLI or skil
   `visibleCover`, which changes only when what owns the keyboard changes. ⌘W skips hidden slots.
   Read back `hiddenOverlays` (`session`, `left`, `right`) and `htmlOverlays[].hidden`; a real transition
   emits `tree.changed`.
+- A session panel (`overlay.open --session`, `Session.sessionPanel`) is a third covering occupant of the session-wide
+  slot, showing another session's rendered panes through a second zmx attach each; the shown session's own surfaces are
+  never moved. `programOverlayActive` stays true for it; `overlay.result`, progress and anything else asking about a
+  program exclude it.
+  - `args.session` is dropped by an older app, whose `requires a command` answer opens nothing.
+  - `SessionPanel.Pane.id` is the panel pane's own lead identity, fresh per open; `sourcePane` is the shown pane's.
+    `GhosttySurfaceView.leadIdentity` is the former for a panel pane, and every lead reader takes it, never the pane token.
+    A panel surface carries no `AGTERM_PANE_ID`, so it receives no mail or status.
+  - The shown pane becomes a follower, which routing would read as another Mac's lead. `ZmxLeadBook.leadsHere(pane:)`
+    counts a panel here as this Mac; `role(pane:)` keeps the real role for the cover, input and the tree.
+  - A pane whose attach ended leaves the panel, which closes with its last pane; a lost ssh link closes it at once.
+    Nothing reconnects. An exit counts only from the surface now in that pane, so a replaced surface's late exit is dropped.
+  - Closing the target closes the panel before the undo period, or an invisible session would keep the lead. A shown
+    row attached from another host closes it with the row, since nothing ends on that host.
+  - Keys typed in it clear the shown session's status and unseen mark and hand back its held question, as in its own pane.
+  - Links, pastes and `localhost` belong to `PanelSource`. A file path from another host plays the alert sound: Finder
+    here would look for the wrong file, and the slot a page would open in is taken.
+  - `--title-bar` draws `TitlebarLabel` in its one-row form, so the title never has a second rule.
+  - While the panel is the visible cover on this Mac, `session.focus` and `session.resize` act on its two panes, whether or not
+    the session has a split. They answer `panel has one pane` for one pane, save nothing, and read back through `overlaySession`.
+  - Read back `overlaySession`. Remote sessions below has the panel on another Mac.
 - Both full and floating use one always-present `overlayPanel` in `sessionDetail`'s overlay preference
   layer. Gate content inside its `GeometryReader`; never change the `sessionDetail`/HSplitView shape or
   pane modifiers on overlay state.
@@ -906,8 +934,8 @@ It reads `lastAppliedIsDark`. Refuse it outside XCUITest; provide no CLI or skil
   internal click catcher. Value-only resizing must not reparent the Metal surface.
 - Handle `GHOSTTY_ACTION_SHOW_CHILD_EXITED`. Return true for immediate close, false for wait; process-exit
   handling must be idempotent. Use bounded first-responder retries and refocus underlying surface on close.
-- Exit status uses env-carried command/temp path in fixed
-  `sh -c '( eval "$AGTERM_OVL_CMD" ); echo $? > "$AGTERM_OVL_CODE"'`, without output redirection.
+- `OverlayCapture.shellLine` requires a nonempty `AGTERM_OVL_CMD` before writing any status to `AGTERM_OVL_CODE`.
+  A pane host must still own its opening at mount time, before creating or reusing a surface.
   Read/delete during surface teardown before callbacks are cleared. `overlay.result` returns exit code,
   still-running, or no-result. CLI `--block` polls returned session ID, rejects `--wait`, prints no process
   output, and exits with captured status.
@@ -938,6 +966,27 @@ It reads `lastAppliedIsDark`. Refuse it outside XCUITest; provide no CLI or skil
   a caller's program. `overlay.text` validates `--all`/`--lines` through the same `parseBufferExtent` as
   `session.text`, before the pane, so identical flags produce the identical first error. These are reads,
   so they add no read-back field.
+- `agterm.emit` sends only the `page` kind from a trusted session file page's main frame. A remote viewer
+  uses `page.emit` inside a bridge frame. Acknowledge only after the origin records the event. Take the
+  page and instance IDs from the local view or origin's stream and the location from the current slot.
+  Keep page-authored names and data in the payload.
+  The data must round-trip inside an entire `events.read` batch, including explicit null.
+- `session.overlay.call` addresses a registered method by full page UUID in `target`. Accept only `method`
+  and `params` in the envelope. Missing or null `params` becomes `{}`. Keys inside `params` are application data, even `opID`,
+  `window` and `targets`. The shortcut is `agtermctl call "${page}:group.method" --args JSON`. A successful
+  call carries the handler's JSON in `result.value`, including explicit null. Never retry a lost reply.
+  Only the local socket can call a trusted local session file page's main frame with JavaScript enabled.
+  `tree` lists the loaded page's registered names in sorted order under `htmlOverlays[].methods`.
+  Read the current document's registrations without creating a web view and omit the field when none are callable.
+  Refuse replica routing, panels, URL pages, native reviews and calls from either HTML bridge world.
+  On a scripted HTML session replica, `agterm.expose` resolves to a no-op remover without registering
+  or forwarding anything, so the script can finish initializing after a move.
+  Bind a call to the current document and registration. Pass data through WebKit arguments to a fixed
+  dispatcher. Leave the accept loop free while waiting. The handler may call `agterm.request` itself.
+  `callAsyncJavaScript` in the page's own world passes it a user gesture, so a handler can write the clipboard.
+  A local page can already do that through a command it sends, which is why this is accepted for local pages only.
+  On a replica the commands run on the origin host while the gesture belongs to the viewer, so before calls reach replicas,
+  every call moves to the pending-reply delivery of `HtmlOverlayFileDrop`, which passes none; file drops stay on it.
 - `session.overlay.page` reads a file or URL page's main frame (`HtmlOverlayPage.readDocument`): one
   `callAsyncJavaScript` in the `agterm-read` world, which runs no page code and so passes no user gesture on, returning
   address, title and body together so `page` names the document read. Only where it renders: a slot with
@@ -982,8 +1031,8 @@ It reads `lastAppliedIsDark`. Refuse it outside XCUITest; provide no CLI or skil
   `overlay.result`'s running check reads occupancy.
   Under a page `topmostSurface` and `focusTarget` return nil, never the hidden pane, and zoom's
   `resolveTarget` returns nil. The font commands follow the page too: ⌘+/⌘−/⌘0 route to it when
-  `AppActions.htmlPageOwnsKeys` says so, and `font.*` when `Session.htmlHidesTerminal` does; both step the one
-  app-wide `HtmlZoom` factor, read back as `htmlOverlays[].zoom`, never the terminal the page hides.
+  `AppActions.htmlPageOwnsKeys` says so, and `font.*` when `Session.htmlOverlay(over:)` finds a page; both step the page's
+  own factor (`HtmlPageKind.isText`, [[settings]]), read back as `htmlOverlays[].zoom`, never the terminal the page hides.
   `dropUnrealizedPaneOverlays` never drops a page, which has no surface to
   realize. Every path that empties a slot holding a page fires `HtmlOverlayReleases` once: `closeOverlay`,
   `closePaneOverlay`, `teardownPaneOverlay`, and `Session.teardownOverlaySlot` at session, workspace,
@@ -1000,8 +1049,9 @@ It reads `lastAppliedIsDark`. Refuse it outside XCUITest; provide no CLI or skil
   load in flight (explicit, or started by the page) end `loaded` or `failed`: a policy cancel of its main
   frame reports `navigation blocked: URL` and the `WebKitErrorDomain` 102 that follows is ignored. An
   unreported 102, WebKit dropping a response it cannot show, restores `loaded` over a document the web
-  content process still shows, and fails a load that never committed. A failed page shows its error in the panel
-  and keeps the keyboard; its keys are in the Esc bullet below.
+  content process still shows, and fails a load that never committed.
+  A cancel (`NSURLErrorCancelled`) does the same when no other load follows it, which is a page's own `window.stop()`.
+  A failed page shows its error in the panel and keeps the keyboard; its keys are in the Esc bullet below.
 - A page gets its own `WKWebsiteDataStore.nonPersistent()`, set before the web view exists, so browser
   storage lives exactly as long as the overlay and is shared with no other. `NSAllowsLocalNetworking` in
   Info.plist lets plain http reach local addresses (not only loopback, and for file pages too), and its
@@ -1190,6 +1240,10 @@ It reads `lastAppliedIsDark`. Refuse it outside XCUITest; provide no CLI or skil
   - `LogFollower` drives a `LogRenderer`. The Mac adds appended lines in place and lays the whole tail out again when it
     cannot (syntax colors, a rewritten file, an unfinished escape). A pause withdraws a tick's update not yet shown.
   - Only user scrolling changes following automatically.
+  - A wide markdown table scrolls in place; `MarkdownTable`, `NativeTableText` and `NativeTableContainer` own how.
+    A table inside a card's own text never scrolls.
+  - Scrolling a table has no control command: it changes nothing but the view, and `session.overlay.search` brings a match
+    in a hidden column into view.
 - A markdown page (`HtmlSource.markdown`, `--markdown`, wire `markdownFile` since `markdown` is the HUD's flag) is
   built from text like an image page: no file grant, no bridge, but it is themed. `MarkdownProbe`
   reads the file through `BoundedFile` (the descriptor check `ImageProbe` shares) and embeds pictures that
@@ -1239,6 +1293,23 @@ It reads `lastAppliedIsDark`. Refuse it outside XCUITest; provide no CLI or skil
   the prompt. Esc closes it as a viewer. The margin follows the
   terminal theme through the web view's appearance; the pages stay white. A presenter is handed one only when it lists
   `page.pdf`. Read back `htmlOverlays[].pdf`.
+- **A Files page** (`--folder`, wire `folder`, action `open_files`) is `HtmlSource.files`: a tree with one preview page beside it.
+  The page's owner, `FolderOwner` on the machine the folder is on, answers every `FolderRequest`, the same way for a page here and
+  for one served to another Mac or iPhone.
+  - Untrusted input is file names, contents and a viewer's requests. Each request names its root, which must be the opened folder or
+    a worktree git lists for it, and each read is resolved on the owner: nothing outside the root, no `.git`, no symlink leading out.
+  - git can run a program named in the repository's own config, so only the user's key or a command opens the page: a ⌘-click on
+    a folder still opens Finder, and `HtmlBridge` refuses a folder in `session.overlay.open` and `review.open`.
+  - A command shows exactly the DIR it is given. Only `open_files` looks for one: the pane's checkout, or the linked worktree of the
+    same repository a program of the pane works in, whichever program that is.
+  - Marks, dots and the diff share one comparison: the merge base with `refs/remotes/origin/HEAD` against the disk, else `HEAD`.
+  - The next refresh starts 2 s after the last one ended, or ten times its duration when longer, and only while the page is on screen.
+  - The preview's reports are the page's own, so `search`, `wrap`, `files`, `changes` and `expand` act on it unchanged. A command
+    that finds the user has picked another file meanwhile answers `the page was changed meanwhile`.
+  - `<state>/files.json` keeps the open folders, the selected row and whether ignored files show by repository, for the newest 100, written after a user's change only.
+  - Used on an attached session, `open_files` sends `folder.open` over the presentation stream under a clicked file's rule: this
+    Mac presents the session or leads the pane. `page.folder` covers it and the page, `page.review.folder` a folder review.
+    A viewer without them is never sent either; a review waits for one that has it.
 - A log page is a text page with `HtmlOverlay.textLog` (`--tail`, `--follow-file`, wire `tail`/`followFile`, or a plain
   click on a `TextPage.isLog` file). The request and the live `logState` ride the model, not `HtmlSource`, so
   `presentationSource`, replicas and the fork's `.text` matches are untouched, and the CLI can change following before a
@@ -1327,15 +1398,18 @@ It reads `lastAppliedIsDark`. Refuse it outside XCUITest; provide no CLI or skil
   rule for scheme and text color, injected at document start. Its background is NOT in CSS: the file web view
   draws no canvas (`drawsBackground`, the one private key) and the panel paints the theme or
   `--background-color` behind it, so an authored `html` or `body` background still fills the canvas.
-- Every page's rule, a URL page's included, defines `--agterm-background`, `--agterm-foreground` and
-  `--agterm-color-0..15` (`GhosttyApp.terminalPalette`, slots kept, an invalid entry omitted). A URL page gets
+- Every page's rule, a URL page's included, defines `--agterm-background`, `--agterm-foreground`,
+  `--agterm-sidebar-background` and `--agterm-color-0..15` (`GhosttyApp.terminalPalette`, slots kept, an invalid
+  entry omitted). The sidebar's is the theme background with the Sidebar Tint, never `--background-color`; a phone
+  gets it in `PresentationAppearance`, or its own session list's color in its own look. A URL page gets
   only those variables and keeps the browser's opaque canvas, because a web app styled against a white canvas
   turns unreadable over the theme backing. On the Mac that canvas is off for a new page's first frames
   (`HtmlDrawnHandler`): it follows the macOS appearance, not the theme, and would flash white on light macOS.
   Inject the rule at document start in a dedicated content world.
-  Do not evaluate theme scripts in a live document: page callbacks can inherit evaluation's user gesture.
-  Reload file pages only when their computed theme changes; URL pages receive new variables on their next
-  load. The appearance notification also fires for unrelated settings.
+  Do not evaluate theme scripts in a live authored document, only in a review's own: page callbacks can inherit evaluation's user gesture.
+  Reload file pages only when their computed theme changes, its sidebar color aside; URL pages receive new
+  variables on their next load, and so does every page but a review when only the sidebar color changed.
+  The appearance notification also fires for unrelated settings.
 - A page's own JavaScript is off unless opened with `--js` (`HtmlOverlay.javascript`, read back as
   `javascript`): `allowsContentJavaScript` is set on the configuration before the web view exists, and
   nothing enables it later. User scripts and native `evaluateJavaScript` still run, so the theme survives,
@@ -1374,6 +1448,17 @@ It reads `lastAppliedIsDark`. Refuse it outside XCUITest; provide no CLI or skil
   A replica page behind its loading screen (`awaitsFirstContent`) follows the same rules, except that a web page leaves
   its Paste item to WebKit's validation, so an accepting page still reports its file refusal. No paste reaches the document.
   A key held while the page appears stays dropped until its next fresh press.
+- `--ctrl-tab` (`HtmlOverlay.ctrlTab`, kept only with `--js`) lends Ctrl-Tab and Ctrl-Shift-Tab to the focused page.
+  WebKit returns a press the page leaves unhandled as `selectNextKeyView:` or `selectPreviousKeyView:`, the commands macOS
+  binds to the chord, and `KeyboardMonitor.returnCtrlTab` then runs the session switcher.
+  The answer is asynchronous, carries no event and can come after Control went up; the first one then switches one session
+  and any later one is dropped, or a second would switch straight back.
+  A cancelled press never comes back, so presses sent are not counted. Accepted: two unused presses a busy page answers
+  only after the release move one session, not two.
+  Any other fresh key, an opening menu or a window losing key ends the loan, so a late answer never switches behind a newer action.
+  An open switcher or palette, a failed page, one with no finished load and one out of sight keep the key with agterm
+  (`AppStore.takesCtrlTab`).
+  `PresentationPage.ctrlTab` is unnegotiated, as `esc` is. Read back `htmlOverlays[].ctrlTab`.
 - A synthetic `a.click()` reaches the policy exactly like a real click (`.linkActivated`, button 0, no
   flags), so every hand-off the page starts goes through `HtmlBrowser.confirm`, a nonblocking sheet with
   Cancel as default; nothing in control dispatch waits on it. One pending prompt per page, a decline silences the
@@ -1439,6 +1524,7 @@ It reads `lastAppliedIsDark`. Refuse it outside XCUITest; provide no CLI or skil
   `zmx.present`, `zmx.reset`, `catalog.subscribe`, `session.overlay.job.run`, `session.overlay.page.serve`,
   `session.companion.page.attach` and `sidebar.panel.attach` are refused: a stream hand-off and post-reply work do not fit one request and reply.
   `session.overlay.page` is refused too: a file page shown on another Mac would read a page rendered here.
+  So is `session.overlay.call`: only the local socket calls into a page.
   `insert` and `insert.submit` are refused as well: a page must not type into another editor.
   So is `action.run`: it acts on the Mac's current selection, which can be another session than the page's.
 - The theme, markdown renderer, adapter and helper scripts install as ONE set: removing user scripts removes them
@@ -1802,6 +1888,12 @@ It reads `lastAppliedIsDark`. Refuse it outside XCUITest; provide no CLI or skil
   one never reaches the other by itself. A line a card or note is on is never left out of the shown changes.
 - Going to another file of a diff saves the open note first and stays when that is refused; `session overlay changes` and
   `files` do so on every review the native viewers draw.
+- **A folder review** (`review open --folder DIR`) is a Files page with a review over it. An anchor has a `path` and no side.
+  The tree is live; a file with a card or a note is copied into the review as its writer saw it, and always shows that copy, called
+  "copy" in the bar, on every screen. `ReviewFiles` keeps the copies with the review, up to 64 MB, and `ReviewVersions` says which version a
+  screen shows. A note names the version it was written on; a command's note goes on the copy, else on the version being
+  edited or awaiting confirmation, else on the file as it is then.
+  An editor already open on another version keeps its text and is told. Diff is off while an editor is open, and takes no notes.
 - A markdown review has no line numbers and an ordinary viewer's numbers stay in text and diffs; Eugene's pick, 2026-12-26.
 - A review ends in four ways only: a submit, a cancel, its session or pane gone for good, its window deleted. Hidden,
   moved, unclaimed, a closed window, a detached row, a quit and a lost viewer keep it open. Its place names its window, by
@@ -1845,6 +1937,13 @@ It reads `lastAppliedIsDark`. Refuse it outside XCUITest; provide no CLI or skil
   from the main frame only. A rendered page loads once into a sandboxed frame: no script, no nested frame, every
   network load blocked by rule (embedded data still shows), every later navigation refused; without the rules it is not shown. Card text and markdown are escaped.
 - `by` tells a screen's submit from `review submit`. It is no proof: a program on the socket can imitate a viewer.
+- **A review agterm died opening is held** (`HeldReviews`, one empty file per review in `<state>/opening-reviews/`, on the Mac that draws it,
+  remote reviews included). `HtmlOverlayRegistry.page(for:)` writes the mark before any viewer is built, so a new viewer is covered by itself.
+  At the next start `HeldReviewPage` stands in and touches nothing of the text; `session overlay reload` and Open Again are the same step,
+  and the failed load state with its error is the read-back.
+  The mark goes only after the page has been open for a while, since drawing follows `loaded`, a folder's first file and a remote
+  diff's whole files come later still, and a hidden page is never drawn. A quit clears the marks of its run and keeps the holds.
+  A crash or kill in that time holds innocent reviews too, one click each.
 - A size set with `overlay resize`, and whether it is hidden, are written with `ReviewRegistry.setPanel`: saved with a
   review over its own session, kept in memory for one over another.
 
@@ -2804,7 +2903,7 @@ It reads `lastAppliedIsDark`. Refuse it outside XCUITest; provide no CLI or skil
   close would drop the local client while the daemon kept ssh connected with no UI showing it.
 - Presentation carries status, context, the info line, notifications, the HUD and the layout of attached panes. Such a program runs
   on the origin and reaches the origin's socket, so without a stream the viewer sees terminal bytes only.
-  Every terminal attach opens one; a page row has only its page channel. The viewer runs `ssh -T <host> agtermctl zmx present <session>`, whose far end
+  Every terminal attach opens one; the page session rules above say which page rows do. The viewer runs `ssh -T <host> agtermctl zmx present <session>`, whose far end
   bridges stdio to a `zmx.present` connection. The far-side `agtermctl` PATH precondition above applies.
 - A stream whose ssh exits 255 with `agent refused operation` and a `Permission denied (` line among its last stderr
   lines closes with `RemotePresentationConnection.agentRefusedReason` (`refusedByAgent`, read by `ProcessLink`, which
@@ -3024,7 +3123,19 @@ It reads `lastAppliedIsDark`. Refuse it outside XCUITest; provide no CLI or skil
   `overlay.result` reports how it ended. `overlay.resize` reaches only the stream the job was handed to and
   answers `the viewer showing this overlay is gone` without it. Both are best effort: what the viewer applied
   is not read back. `overlay.text` and `overlay.copy` refuse with `overlay is shown on another Mac`. Read the
-  reservation back as `remoteOverlays` (`pane`, `sizePercent`, `pageID` for a page, `device` for a phone) on the origin's session node.
+  reservation back as `remoteOverlays` (`pane`, `sizePercent`, `pageID` for a page, `session` for a panel, `device` for a phone) on the origin's session node.
+- A session panel handed over is no job: `overlay.session` (gated on that kind in the viewer's hello) names the shown
+  panes by UUID with axis, ratio and sizes, never a host, path or command. The viewer attaches from the target row's own
+  binding, so a session from a third host is refused: the viewer has no address for it.
+  - `overlay.session.state` carries what changes while it is open: the shown panes holding a question, which the viewer
+    must know before the first key, and the title's parts. `overlay.session.typed` carries a key's kind, never the key;
+    the origin accepts it only from the slot's owner and for a pane the slot shows.
+  - With no job to end, a refused, unsent, closed or orphaned slot is removed at once, never kept waiting for an exit.
+  - The viewer closes the panel when the target's stream drops, since its own ssh would keep the lead unreachable.
+  - `close` and `resize` work from the origin. A bare `hide`, `show` or `toggle` is refused there even when a page sits
+    under the panel, which would otherwise change out of sight; `copy`, `text`, `session.focus` and `session.resize` are
+    refused too. On agterm-server a panel with no viewer is refused, never kept for a later one; a Mac opens it itself.
+  - Approved exceptions: the iPhone shows no panel, and those refused commands are done on the viewing Mac.
 - A new PAGE follows the same placement rule and the same presenter, gated on the page kinds in its hello; an
   older presenter keeps the refusal `OverlayHtmlError.presenter`, and a loopback `--url` bound for a presenter not
   listing `PresentationHub.pageForwardKind` is refused (`remoteLoopback`), since it names a server on the origin, as is an open request over one presentation frame
@@ -3037,7 +3148,9 @@ It reads `lastAppliedIsDark`. Refuse it outside XCUITest; provide no CLI or skil
   (bound to the page, the owning viewer's token and a 30-second deadline) is the claim, and the origin adopts
   the connection as a `PageServeStream`. It serves only files inside the grant (the page file alone without
   `--cwd`), off the main actor in 64 KiB chunks, and dispatches each bridge request through `HtmlBridge`
-  against the page's place at dispatch time. Resource and bridge requests have separate nonblocking limits
+  against the page's place at dispatch time.
+  `page.emit` is the exception: it goes to `PageServeHost.emitPageEvent` without `HtmlBridge`'s checks.
+  Resource and bridge requests have separate nonblocking limits
   (`PageServeStream.resourceLimit`, `PageServeStream.bridgeLimit`); past one the request fails `too many requests in flight`,
   or the page ends when the bounded writer queue cannot take that refusal. An admitted transfer ends in exactly
   one `end` or `failure` frame, a cancel included, and a bridge call in one `reply` or `failure`. The presenter's
@@ -3223,7 +3336,7 @@ It reads `lastAppliedIsDark`. Refuse it outside XCUITest; provide no CLI or skil
   - `recent.open` without an entry, and `session.go` and `workspace.go` always.
 
   The phone shows the refusals in `HtmlBridgeError.phoneMessages` over the page.
-- A remote window builds a page row as `.page` content with no presentation stream (`catalogRowAdded`):
+- A remote window builds a page row as `.page` content (`catalogRowAdded`):
   `ControlServer+CatalogPage` claims a view through the server's `page-attach` and shows it with the shared replica
   builder. Waiting for the catalog connection, an unreachable server and a channel end retry, and each shows the
   reason as the row's failed page; a server refusal stays shown and is not retried. The row closes only when the

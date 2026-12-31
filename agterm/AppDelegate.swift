@@ -518,6 +518,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_: Notification) {
+        HeldReviews.shared.finishAll()
         // a system shutdown asks nothing, so what is typed here is saved now
         if let library { ReviewClosing(library.openIDs().compactMap(library.store(for:))).saveNow() }
         // resolve in-memory pickers and asks before closing the socket: a client already polling may observe
@@ -670,7 +671,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     ? commandReader(view, shellBasename, zmxForeground) : nil
                 if read != nil { captured += 1 }
                 session.foregroundCommand = read ?? pending
-            } else if session.surface == nil, let pid = unviewedPID(session.paneIdentity) {
+            } else if session.surface == nil, let pid = unviewedPID(session.terminalIdentity) {
                 let read = ForegroundProcess.program(of: pid, in: session.launchDirectory(of: .left), shellBasename: shellBasename)
                 if read != nil { captured += 1 }
                 session.foregroundCommand = read

@@ -32,7 +32,7 @@ final class ControlServerSessionActionsTests: XCTestCase {
 
     override func tearDown() async throws {
         await MainActor.run {
-            HtmlOverlayRegistry.shared.setZoom(1)
+            HtmlOverlayRegistry.shared.setZoom(1, viewers: 1)
             server = nil
             actions = nil
             library = nil
@@ -146,6 +146,32 @@ final class ControlServerSessionActionsTests: XCTestCase {
         let store = try XCTUnwrap(library.activeStore)
         let owner = try XCTUnwrap(store.currentWorkspaceID)
         return (store, try XCTUnwrap(store.addSession(toWorkspace: owner, cwd: NSHomeDirectory())))
+    }
+
+    // regression: one zoom for every page, so a review's text size changed the web pages too
+    func testTheTextSizeOfAViewerAndTheZoomOfAWebPageAreApart() throws {
+        let (store, web) = try addSession(), (_, viewer) = try addSession(), registry = HtmlOverlayRegistry.shared
+        XCTAssertNil(store.openHtmlOverlay(web.id, pane: nil, overlay: HtmlOverlay(source: .file(path: "/tmp/p.html", grantRoot: nil)), sizePercent: nil))
+        XCTAssertNil(store.openHtmlOverlay(viewer.id, pane: nil, overlay: HtmlOverlay(source: .markdown(path: "/tmp/p.md")), sizePercent: nil))
+        let page = try registry.webPage(for: try XCTUnwrap(web.htmlOverlay), store: store)
+        let text = try XCTUnwrap(registry.page(for: try XCTUnwrap(viewer.htmlOverlay), store: store) as? NativeTextPage)
+        defer { [page.id, text.id].forEach(registry.release) }
+
+        XCTAssertTrue(server.font(viewer.id.uuidString, window: nil, pane: nil, action: "increase_font_size:1").ok)
+        XCTAssertEqual([text.theme.zoom, page.webView.pageZoom], [1.15, 1])
+        XCTAssertTrue(server.font(web.id.uuidString, window: nil, pane: nil, action: "decrease_font_size:1").ok)
+        XCTAssertEqual([text.theme.zoom, page.webView.pageZoom], [1.15, 0.85])
+
+        let saved = SettingsStore(directory: stateDir).load()
+        XCTAssertEqual([saved.viewerZoom, saved.htmlOverlayZoom], [1.15, 0.85])
+
+        // a covered right pane whose terminal had not started was refused, though the page over it can zoom
+        let right = { self.server.font(viewer.id.uuidString, window: nil, pane: .right, action: "reset_font_size") }
+        XCTAssertEqual(right().error, "session has no split pane")
+        store.toggleSplit(viewer.id)
+        XCTAssertNil(viewer.splitSurface)
+        XCTAssertTrue(right().ok)
+        XCTAssertEqual(text.theme.zoom, 1)
     }
 
     func testASplitAnotherMacAttachesLeavesTheFocusedPaneAndTheKeyboardAlone() async throws {
@@ -350,6 +376,7 @@ final class ControlServerSessionActionsTests: XCTestCase {
         let store = try XCTUnwrap(library.activeStore)
         let owner = try XCTUnwrap(store.currentWorkspaceID)
         let session = try XCTUnwrap(store.addSession(toWorkspace: owner, cwd: NSHomeDirectory()))
+        session.createSplitTerminal()
         session.surface = GhosttySurfaceView(workingDirectory: NSTemporaryDirectory(),
                                              env: ["AGTERM_PANE_ID": "moving-token"])
         session.splitSurface = GhosttySurfaceView(workingDirectory: NSTemporaryDirectory(),

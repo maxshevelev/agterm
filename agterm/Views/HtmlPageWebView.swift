@@ -13,6 +13,7 @@ final class HtmlOverlayPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     let id: UUID
+    let instanceID = UUID()
     let webView: HtmlOverlayWebView
     let backgroundColor: String?
     private(set) var overlay: HtmlOverlay
@@ -45,6 +46,7 @@ final class HtmlOverlayPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var loadPending = false
     // a document this web content process still shows, which an interrupted load leaves in place
     private var committed = false
+    private var replicaCanEmit = false
     // the address of the document a browsing page shows; nil until its first commit, when the page
     // reports its source instead
     private var shownURL: URL?
@@ -62,6 +64,10 @@ final class HtmlOverlayPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     private let storageFailure: String?
     let replica: HtmlReplicaLink?
     let staged: StagedPageSource?
+    #if os(macOS)
+    /// calls is set in `prepare` for a page whose methods the control API can call; nil for every other page.
+    var calls: HtmlPageCalls?
+    #endif
     private let revision: HtmlReplicaRevision
     /// usesSavedStore is true for a page built on the saved browser store.
     let usesSavedStore: Bool
@@ -150,6 +156,9 @@ final class HtmlOverlayPage: NSObject, WKNavigationDelegate, WKUIDelegate {
             controller.addScriptMessageHandler(handler, contentWorld: HtmlOverlayBridge.world, name: HtmlOverlayBridge.handlerName)
             if overlay.javascript {
                 controller.addScriptMessageHandler(handler, contentWorld: .page, name: HtmlOverlayBridge.handlerName)
+                #if os(macOS)
+                if let calls { controller.addScriptMessageHandler(calls, contentWorld: .page, name: HtmlPageCalls.handlerName) }
+                #endif
             }
         }
         webView.navigationDelegate = self
@@ -166,16 +175,18 @@ final class HtmlOverlayPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         loadOriginal()
     }
 
-    /// applyTheme gives later loads a changed theme. A file page wears it and reloads what it shows; a URL page
-    /// gets the variables alone, at its next load. Nothing runs in the live document: script the app evaluates
-    /// there carries a user gesture that the page's own code can borrow.
+    /// applyTheme gives later loads a changed theme. A review wears it in place. A file page reloads what it shows,
+    /// unless only the sidebar's color changed; a URL page gets the variables alone, at its next load. Nothing runs in
+    /// an authored document: script the app evaluates there carries a user gesture that the page's own code can borrow.
     func applyTheme(_ theme: HtmlOverlayTheme) {
         guard theme != self.theme else { return }
+        let reloads = !theme.hasSameTerminalColors(as: self.theme)
         self.theme = theme
         installScripts()
+        if let reviewPage { return reviewPage.wear(theme) }
+        guard reloads else { return }
         applyPdfAppearance()
         if let textPage { return textPage.loadDocument(fresh: false) }
-        if let reviewPage { return reviewPage.wear(theme) }
         if styled { reloadShown() }
     }
 
@@ -244,7 +255,12 @@ final class HtmlOverlayPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         controller.addUserScript(WKUserScript(source: HtmlOverlayBridge.adapterScript, injectionTime: .atDocumentEnd,
                                               forMainFrameOnly: true, in: HtmlOverlayBridge.world))
         if overlay.javascript {
-            controller.addUserScript(WKUserScript(source: HtmlOverlayBridge.helperScript, injectionTime: .atDocumentStart,
+            var members = replica != nil && !refusesText ? HtmlOverlayBridge.replicaMembers : "{}"
+            #if os(macOS)
+            if calls != nil { members = HtmlPageCalls.members }
+            #endif
+            let helper = HtmlOverlayBridge.helperScript(adding: members)
+            controller.addUserScript(WKUserScript(source: helper, injectionTime: .atDocumentStart,
                                                   forMainFrameOnly: true, in: .page))
             #if os(macOS)
             if let fileDrop = webView.fileDrop { controller.addUserScript(fileDrop.userScript) }
@@ -258,6 +274,9 @@ final class HtmlOverlayPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     func handleBridgeRequest(_ body: Any, mainFrame: Bool, reply: @escaping @MainActor (Any?, String?) -> Void) {
         guard mainFrame else { return reply(nil, "requests from frames are refused") }
         guard sink?.pageShown(id) == true else { return reply(nil, "page closed") }
+        if (body as? [String: Any])?["cmd"] as? String == "page.emit", !replicaCanEmit {
+            return reply(nil, "page unavailable")
+        }
         guard JSONSerialization.isValidJSONObject(body), let data = try? JSONSerialization.data(withJSONObject: body) else {
             return reply(nil, "invalid request")
         }
@@ -301,7 +320,7 @@ final class HtmlOverlayPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         case .file: return true
         case .replica(_, .html): return linked
         case .replica: return false
-        case .url, .image, .markdown, .text, .document, .pdf, .unreadable, .review: return false
+        case .url, .image, .markdown, .text, .document, .pdf, .files, .unreadable, .review: return false
         }
     }
 
@@ -312,6 +331,7 @@ final class HtmlOverlayPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         textPage?.apply(overlay)
         closeIfRequested()
         guard overlay.reloadRevision != appliedRevision else { return }
+        replicaCanEmit = false
         appliedRevision = overlay.reloadRevision
         revision.value = overlay.reloadRevision
         if overlay.reloadTarget == .current { reloadShown() } else { loadOriginal() }
@@ -384,8 +404,8 @@ final class HtmlOverlayPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         // a review's handler stays until the last of what the user did is in
         if let reviewPage { reviewPage.close() } else { webView.configuration.userContentController.removeAllScriptMessageHandlers() }
         observations.removeAll()
-        webView.stopLoading()
         webView.navigationDelegate = nil
+        webView.stopLoading()
         webView.uiDelegate = nil
         webView.removeFromSuperview()
     }
@@ -411,8 +431,10 @@ final class HtmlOverlayPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         case .file(let path, let grantRoot?):
             webView.loadFileURL(URL(fileURLWithPath: path), allowingReadAccessTo: URL(fileURLWithPath: grantRoot))
         case .file(let path, nil):
+            textLoad += 1
             do {
-                webView.loadHTMLString(try String(contentsOf: URL(fileURLWithPath: path), encoding: .utf8), baseURL: nil)
+                let html = try String(contentsOf: URL(fileURLWithPath: path), encoding: .utf8)
+                if let navigation = webView.loadHTMLString(html, baseURL: nil) { builtNavigations.append((navigation, textLoad)) }
             } catch {
                 fail(error.localizedDescription)
             }
@@ -464,6 +486,7 @@ final class HtmlOverlayPage: NSObject, WKNavigationDelegate, WKUIDelegate {
             }
         case .unreadable(let reason): fail(reason)
         case .review: reviewPage?.load()
+        case .files: break
         }
     }
 
@@ -525,7 +548,7 @@ final class HtmlOverlayPage: NSObject, WKNavigationDelegate, WKUIDelegate {
             let fetch: @Sendable (String, Int) async -> Data? = { [weak self] path, limit in
                 try? await self?.fetchReplica(path, limit: limit, local: ("", "")).get()
             }
-            return await MarkdownPageSource.replica(markdown: data, path: path, fetch: fetch)
+            return await MarkdownPageSource.replica(markdown: data, path: path, root: overlay.folder, fetch: fetch)
                 .mapError { ReplicaContentFailure(message: $0.description) }
         case .document:
             let fetched = await fetchReplica(path, limit: DocumentPage.maxBytes, local: (DocumentProbe.Failure.tooLarge(path).description, DocumentProbe.Failure.unreadable(path).description))
@@ -552,7 +575,7 @@ final class HtmlOverlayPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     // policy keeps to HTTP(S); an unreadable page has neither
     private var browserURL: URL? {
         switch overlay.source {
-        case .unreadable, .review: return nil
+        case .files, .unreadable, .review: return nil
         case .file(let path, _), .replica(let path, _), .image(let path), .markdown(let path), .text(let path, _), .document(let path), .pdf(let path):
             return URL(fileURLWithPath: path)
         case .url(let original):
@@ -620,7 +643,7 @@ final class HtmlOverlayPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         case .file(let path, _), .replica(let path, _), .image(let path), .markdown(let path), .text(let path, _), .document(let path), .pdf(let path):
             return URL(fileURLWithPath: path)
         case .url(let url): return url
-        case .unreadable, .review: return nil
+        case .files, .unreadable, .review: return nil
         }
     }
 
@@ -647,6 +670,10 @@ final class HtmlOverlayPage: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func webView(_: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         guard !isStale(navigation) else { return }
+        #if os(macOS)
+        calls?.loadStarted()
+        #endif
+        replicaCanEmit = false
         loadPending = true
         sink?.setHtmlLoadState(id, state: .loading, error: nil)
     }
@@ -654,7 +681,9 @@ final class HtmlOverlayPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webView(_: WKWebView, didCommit _: WKNavigation!) {
         #if os(macOS)
         webView.fileDrop?.documentChanged()
+        calls?.documentCommitted()
         #endif
+        replicaCanEmit = replica != nil && overlay.javascript
         committed = true
         shownURL = webView.url
         reportPage()
@@ -680,6 +709,7 @@ final class HtmlOverlayPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webViewWebContentProcessDidTerminate(_: WKWebView) {
         #if os(macOS)
         webView.fileDrop?.documentChanged()
+        calls?.documentChanged()
         #endif
         builtNavigations.removeAll()
         committed = false
@@ -692,14 +722,18 @@ final class HtmlOverlayPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     // reports its own cancel of a pending load, and the superseding load has its own outcome
     private func reportFailure(_ error: Error) {
         let nsError = error as NSError
-        if nsError.domain == NSURLErrorDomain, nsError.code == NSURLErrorCancelled { return }
+        // a cancel with nothing loading after it is the page's own window.stop(). A reload, or a page replacing its own
+        // navigation, also reads so until its start, which WebKit reports right after this and which sets `loading` again
+        let cancelled = nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled
+        if cancelled, webView.isLoading { return }
         // "Frame load interrupted", 102 in the legacy WebKit domain: a policy cancel this page already reported,
         // a clicked link's redirect handed to the browser, or WebKit dropping a response it cannot show; each
         // leaves any document already shown in place
         // a link page also keeps its document when a followed link cannot be read
-        if nsError.domain == "WebKitErrorDomain" && nsError.code == 102 || overlay.markdownLinks != nil {
+        if cancelled || nsError.domain == "WebKitErrorDomain" && nsError.code == 102 || overlay.markdownLinks != nil {
             guard loadPending else { return }
             guard committed else { return fail(nsError.localizedDescription) }
+            replicaCanEmit = replica != nil && overlay.javascript
             loadPending = false
             sink?.setHtmlLoadState(id, state: .loaded, error: nil)
             reportPage()
@@ -709,8 +743,10 @@ final class HtmlOverlayPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func fail(_ message: String) {
+        replicaCanEmit = false
         loadPending = false
         staged?.clear()
+        reviewPage?.loadFailed()
         sink?.setHtmlLoadState(id, state: .failed, error: message)
     }
 

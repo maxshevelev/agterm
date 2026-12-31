@@ -579,6 +579,27 @@ pane attached; zmx patch 0013 now holds it until that attach, and the test keeps
 - **Fix.** The test moved from `AppActionsPaletteTests` to `CustomCommandRunnerTests`, whose setup reports its own
   registered window as key.
 
+### `ControlServerPageCallTests.testPageEventsFollowTheSessionToAnotherWorkspace`
+
+- **Symptom.** Two `XCTAssertEqual failed` lines, on the workspaces and on the pages: one event where two are expected,
+  the one sent after the move missing.
+- **Runs.** CI run 52662441332 (PR #1504), both attempts, on 2026-12-29. The PR does not touch the path.
+- **Cause, demonstrated.** The last `in:` selected `callAsyncJavaScript(_:arguments:in:in:completionHandler:)` with a nil
+  completion handler, which returns at once; the `async` overload names that argument `contentWorld:`. Swift warned
+  that the call was neither async nor throwing. The test could read the events before the second arrived.
+  With that event delayed by 300 ms, the old call failed 5 of 5 and the new one passed 5 of 5.
+- **Fix.** The test calls the `contentWorld:` overload.
+
+### `NativeReviewTests.testSubmitInAFolderReviewWaitsForAComposition`
+
+- **Symptom.** `the editor takes the keyboard not reached within 10.0s`, then `XCTAssertNotNil failed` on
+  `review.model.editor`.
+- **Runs.** CI run 52852694166 (PR #1510) on 2026-12-30. The PR does not touch reviews.
+- **Cause, demonstrated.** `NativeReview.write` ignores a note on a file that is not drawn yet. The test waited for
+  the review to exist and the folder to report loaded, and both can happen before the file is drawn. A note
+  written as soon as that wait allowed was ignored 10 of 10 times locally.
+- **Fix.** The test waits for the file to be drawn. With that wait the first write opened the editor 10 of 10 times.
+
 ### Earlier hosted failures, already fixed on master
 
 - `HtmlOverlayViewTests` line 48 read the page title before it arrived; fixed in #949.
@@ -629,7 +650,8 @@ above. That it follows the drag and paste tests releasing their named pasteboard
 - **Cause, demonstrated.** Codeberg was down: at the same time, from a Mac outside GitHub's network,
   `git ls-remote https://codeberg.org/ziglang/arocc` got HTTP 504 and the git endpoint timed out after 30 s. The step
   fetches only on a miss of the `ghostty-vt` cache, which the job saves once it passes.
-- **Fix.** None in the repository. Rerun the failed job once codeberg answers.
+- **Fix.** `scripts/ghostty-patches/0007` and `scripts/zmx-patches/0016` name another host for every such package. If the
+  error returns, a moved pin brought in a package they do not list (`.claude/rules/libghostty.md`).
 
 ### `PaneSessionTests.aCloseDuringASplitSwitchOpensNothing` with an unrelated second test
 
@@ -688,6 +710,13 @@ above. That it follows the drag and paste tests releasing their named pasteboard
   The slow loads happen without the other tests, and the page's file was served in about 0.1 s or less.
   No first load exceeded 30 s, so the timeout itself was not reproduced.
 - **Fix.** `scripts/test-ios.sh` waits for the simulator to finish booting before it runs the tests.
+- **Seen after bootstatus.** Job 162279855972 in run 52457983945 on PR #1476 failed at the first
+  `loadState == .loaded` check after 30.061 s, before the channel dropped.
+  The test created a zero-sized web view outside a window. On an iPhone 17 simulator, WebKit reported
+  the document hidden and neither of two frame callbacks ran within 200 ms. Both ran with the view in
+  the test host's window. Local loads finished in under a second either way, so the cause of the CI delay
+  is unconfirmed. The test now shows the page in the window and reports the phase, requests and load
+  state if the same 30 s wait expires.
 
 ## Cloudflare Pages preview
 

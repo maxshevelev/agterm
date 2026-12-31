@@ -4,7 +4,14 @@ extension ControlDispatcher {
     /// Validates the overlay commands before the host resolves the session or touches its slots.
     func dispatchSessionOverlayCommand(_ request: ControlRequest) async -> ControlResponse {
         switch request.cmd {
+        case .sessionOverlayOpenFile:
+            return await dispatchSessionOverlayOpenFile(request)
+        case .sessionOverlayDiff:
+            return await dispatchSessionOverlayDiff(request)
         case .sessionOverlayOpen:
+            if let args = request.args, args.session != nil || args.titleBar == true {
+                return openSessionPanel(request.target, args: args)
+            }
             let command = request.args?.command ?? ""
             let page: HtmlSource?
             switch Self.overlayContent(command: command, args: request.args) {
@@ -58,6 +65,7 @@ extension ControlDispatcher {
                                                 persistent: request.args?.persistent ?? false,
                                                 browse: request.args?.browse ?? false,
                                                 esc: esc,
+                                                ctrlTab: request.args?.ctrlTab ?? false,
                                                 points: points,
                                                 textLog: textLog
                                               ))
@@ -151,6 +159,8 @@ extension ControlDispatcher {
             }
             guard UUID(uuidString: job) != nil else { return ControlResponse(ok: false, error: "invalid job id") }
             return actions.claimOverlayJob(job, token: request.args?.token)
+        case .sessionOverlayCall:
+            return await dispatchPageCall(request)
         case .sessionOverlayPageServe:
             guard let token = request.target?.trimmedOrNil else {
                 return ControlResponse(ok: false, error: "session.overlay.page.serve requires a page token")
@@ -166,6 +176,21 @@ extension ControlDispatcher {
         case rejected(ControlResponse)
         case program
         case page(HtmlSource)
+    }
+
+    private func openSessionPanel(_ target: String?, args: ControlArgs) -> ControlResponse {
+        guard let session = args.session else { return ControlResponse(ok: false, error: SessionPanelError.titleBarWithoutSession) }
+        let allowed = ControlArgs(sizePercent: args.sizePercent, follow: args.follow, window: args.window,
+                                  width: args.width, height: args.height, session: session, titleBar: args.titleBar)
+        guard args == allowed else { return ControlResponse(ok: false, error: SessionPanelError.options) }
+        if let percent = args.sizePercent, !(1...100).contains(percent) {
+            return ControlResponse(ok: false, error: "session.overlay.open: --size-percent must be 1...100")
+        }
+        let points = OverlayPointSize(width: args.width, height: args.height)
+        if let failure = Self.overlayPointFailure(points) { return failure }
+        return actions.openSessionPanel(target, window: args.window, options: ControlSessionPanelOpenOptions(
+            session: session, sizePercent: args.sizePercent ?? SessionPanel.defaultSizePercent, points: points,
+            titleBar: args.titleBar ?? false, follow: args.follow ?? false))
     }
 
     private static func overlayPointFailure(_ points: OverlayPointSize) -> ControlResponse? {
@@ -185,7 +210,7 @@ extension ControlDispatcher {
 
     // the paths reach the page only through its own script
     private static func acceptFilesRefusal(_ args: ControlArgs?) -> String? {
-        guard args?.acceptFiles == true, args?.image == nil, args?.markdownFile == nil, args?.textFile == nil, args?.pdf == nil
+        guard args?.acceptFiles == true, args?.image == nil, args?.markdownFile == nil, args?.textFile == nil, args?.pdf == nil, args?.folder == nil
         else { return nil }
         if args?.html == nil { return OverlayHtmlError.acceptFilesRequiresHtml }
         return args?.javascript == true ? nil : OverlayHtmlError.acceptFilesRequiresJS
@@ -199,6 +224,7 @@ extension ControlDispatcher {
     static func overlayContent(command: String, args: ControlArgs?) -> OverlayContent {
         let reject = { (error: String) in OverlayContent.rejected(ControlResponse(ok: false, error: error)) }
         if let error = textOnlyRefusal(args) ?? acceptFilesRefusal(args) ?? fileDropsRefusal(args) { return reject(error) }
+        if args?.ctrlTab == true, args?.javascript != true { return reject(OverlayHtmlError.ctrlTabRequiresJS) }
         if let content = fileContent(command: command, args: args) { return content }
         switch (args?.html, args?.url) {
         case (nil, nil):
@@ -232,9 +258,14 @@ extension ControlDispatcher {
         }
     }
 
-    // a page read from one local file; nil when the request names none
+    // a page read from one local file or folder; nil when the request names none
     private static func fileContent(command: String, args: ControlArgs?) -> OverlayContent? {
         let oneSource = OverlayContent.rejected(ControlResponse(ok: false, error: OverlayHtmlError.oneSource))
+        if let folder = args?.folder {
+            let others: [Any?] = [args?.html, args?.url, args?.image, args?.markdownFile, args?.textFile, args?.pdf]
+            guard command.isEmpty, others.allSatisfy({ $0 == nil }) else { return oneSource }
+            return folderContent(folder, args: args)
+        }
         if let pdf = args?.pdf {
             let others: [Any?] = [args?.html, args?.url, args?.image, args?.markdownFile, args?.textFile]
             guard command.isEmpty, others.allSatisfy({ $0 == nil }) else { return oneSource }
@@ -277,6 +308,14 @@ extension ControlDispatcher {
         let url = URL(fileURLWithPath: path).standardizedFileURL
         guard PdfPage.extensions.contains(url.pathExtension.lowercased()) else { return reject(OverlayHtmlError.pdfType) }
         return .page(.pdf(path: url.path))
+    }
+
+    private static func folderContent(_ path: String, args: ControlArgs?) -> OverlayContent {
+        let reject = { (error: String) in OverlayContent.rejected(ControlResponse(ok: false, error: error)) }
+        let flags = [args?.wait, args?.navigation, args?.javascript, args?.acceptFiles, args?.chromeless, args?.persistent, args?.browse]
+        if args?.cwd != nil || flags.contains(true) { return reject(OverlayHtmlError.folderOptions) }
+        guard path.hasPrefix("/") else { return reject(OverlayHtmlError.folderNotAbsolute) }
+        return .page(.files(root: URL(fileURLWithPath: path).standardizedFileURL.path))
     }
 
     private static func markdownContent(_ path: String, args: ControlArgs?) -> OverlayContent {
@@ -379,6 +418,26 @@ extension ControlDispatcher {
         }
     }
 
+    /// dispatchPageCall validates before the host resolves the page, and answers every failure with a code.
+    func dispatchPageCall(_ request: ControlRequest) async -> ControlResponse {
+        let call: PageCall
+        switch PageCall.parse(request) {
+        case .failure(let refusal): return ControlResponse(ok: false, error: refusal.message, code: .invalidArgs)
+        case .success(let parsed): call = parsed
+        }
+        switch await actions.callPage(call) {
+        case .failure(let code, let message):
+            return ControlResponse(ok: false, error: message, code: code)
+        case .value(let value):
+            guard value.isEncodable else {
+                return ControlResponse(ok: false, error: OverlayCallError.invalidAnswer(call.method), code: .failed)
+            }
+            var result = ControlResult()
+            result.value = value
+            return ControlResponse(ok: true, result: result)
+        }
+    }
+
     /// dispatchSessionOverlayWrap takes an optional mode, toggle when absent.
     func dispatchSessionOverlayWrap(_ request: ControlRequest) async -> ControlResponse {
         guard let mode = ControlToggleMode.parse(request.args?.mode) else {
@@ -429,6 +488,30 @@ extension ControlDispatcher {
         case .rejected(let response): return response
         case .pane(let pane):
             return await actions.goSessionOverlayFiles(request.target, window: request.args?.window, pane: pane, to: to)
+        }
+    }
+
+    /// dispatchSessionOverlayOpenFile takes a required `path`, relative to the folder the page shows.
+    func dispatchSessionOverlayOpenFile(_ request: ControlRequest) async -> ControlResponse {
+        guard let path = request.args?.path, !path.isEmpty, !path.hasPrefix("/") else {
+            return ControlResponse(ok: false, error: "session.overlay.open.file requires path, relative to the folder shown")
+        }
+        switch parseOverlayPane(request.args?.pane) {
+        case .rejected(let response): return response
+        case .pane(let pane):
+            return await actions.openSessionOverlayFile(request.target, window: request.args?.window, pane: pane, path: path)
+        }
+    }
+
+    /// dispatchSessionOverlayDiff takes an optional mode, toggle when absent.
+    func dispatchSessionOverlayDiff(_ request: ControlRequest) async -> ControlResponse {
+        guard let mode = ControlToggleMode.parse(request.args?.mode) else {
+            return ControlResponse(ok: false, error: "invalid overlay diff mode: \(request.args?.mode ?? "toggle")")
+        }
+        switch parseOverlayPane(request.args?.pane) {
+        case .rejected(let response): return response
+        case .pane(let pane):
+            return await actions.setSessionOverlayDiff(request.target, window: request.args?.window, pane: pane, mode: mode)
         }
     }
 }

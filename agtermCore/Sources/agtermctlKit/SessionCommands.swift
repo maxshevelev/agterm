@@ -568,7 +568,7 @@ struct Session: ParsableCommand {
     struct Overlay: ParsableCommand {
         static let configuration = CommandConfiguration(
             abstract: "Open, read, resize, or close an ephemeral overlay terminal on a session.",
-            subcommands: [Open.self, Close.self, Hide.self, Show.self, Toggle.self, Follow.self, Search.self, Changes.self, Files.self, Wrap.self, Expand.self,
+            subcommands: [Open.self, Close.self, Hide.self, Show.self, Toggle.self, Follow.self, Search.self, Changes.self, Files.self, OpenFile.self, Diff.self, Wrap.self, Expand.self,
                           Resize.self,
                           Reload.self, Navigate.self,
                           Result.self, Submit.self, Copy.self, Text.self, Page.self, RunJob.self, PageServe.self, PageAttach.self]
@@ -597,8 +597,11 @@ struct Session: ParsableCommand {
 
         struct Open: RequestCommand {
             static let configuration = CommandConfiguration(
-                abstract: "Open an overlay running COMMAND (it closes when COMMAND exits), or showing a page with --html, --url, --image, --markdown, --text or --pdf.")
-            @Argument(help: "Program to run in the overlay (e.g. revdiff); omit with --html, --url, --image, --markdown, --text or --pdf.") var command: String?
+                abstract: """
+                    Open an overlay running COMMAND (it closes when COMMAND exits), showing a page with --html, --url, --image, \
+                    --markdown, --text, --pdf or --folder, or showing another session with --session.
+                    """)
+            @Argument(help: "Program to run in the overlay (e.g. revdiff); omit with --html, --url, --image, --markdown, --text, --pdf, --folder or --session.") var command: String?
             @Option(name: .long, help: "Show this local HTML file instead of running COMMAND.") var html: String?
             @Option(name: .long, help: """
                 Show this http or https URL instead of running COMMAND; links to its own origin load in place. \
@@ -625,6 +628,9 @@ struct Session: ParsableCommand {
                 no link without a confirmation.
                 """)
             var pdf: String?
+            @Option(name: .long, help: "Show this folder as a file tree with the picked file beside it, instead of running COMMAND: exactly DIR, a worktree included.") var folder: String?
+            @Option(name: .long, help: Open.sessionHelp) var session: String?
+            @Flag(name: .long, help: Open.titleBarHelp) var titleBar = false
             @Option(name: .long, help: "With --text, open scrolled to line N (from 1) and mark it.") var line: Int?
             @Option(name: .long, help: """
                 With --text, show only the file's last N lines (1...\(TextPage.maxTail)), read from its end so a log of any \
@@ -660,6 +666,7 @@ struct Session: ParsableCommand {
             @Flag(name: .long, help: Open.persistentHelp) var persistent = false
             @Flag(name: .long, help: Open.browseHelp) var browse = false
             @Option(name: .long, help: Open.escHelp) var esc: String?
+            @Flag(name: .customLong("ctrl-tab"), help: Open.ctrlTabHelp) var ctrlTab = false
             @Option(name: .long, help: """
                 Working directory (default: the session's current directory). With --html, grants read access \
                 inside this directory; relative links resolve beside FILE. Without --cwd, the page has no file access.
@@ -696,15 +703,6 @@ struct Session: ParsableCommand {
             @OptionGroup var target: TargetOptions
             @OptionGroup var options: ClientOptions
 
-            private func validateLog() throws {
-                guard tail != nil || followFile else { return }
-                if text == nil { throw ValidationError("--tail and --follow-file require --text") }
-                if line != nil { throw ValidationError("--tail and --follow-file cannot be combined with --line") }
-                if let tail, !(1...TextPage.maxTail).contains(tail) {
-                    throw ValidationError("--tail must be 1...\(TextPage.maxTail)")
-                }
-            }
-
             private func validateAcceptFiles() throws {
                 guard acceptFiles else { return }
                 if html == nil { throw ValidationError("--accept-files requires --html") }
@@ -719,20 +717,10 @@ struct Session: ParsableCommand {
 
             private var rowFlag: String? { companion ? "--companion" : page ? "--page" : nil }
 
-            // the app opens a page path in its own process, where a `<(...)` path names its own descriptor;
-            // matched as typed, so parsing never touches the caller's filesystem
-            private func validateNoDescriptorPath() throws {
-                let pages = [("--html", html), ("--image", image), ("--markdown", markdown), ("--text", text), ("--pdf", pdf)]
-                for (flag, path) in pages {
-                    guard let path, path.wholeMatch(of: /\/dev\/fd\/[0-9]+/) != nil else { continue }
-                    let hint = flag == "--html" ? ", or use zsh =(...) with --block for self-contained HTML" : ""
-                    throw ValidationError("\(flag) \(path) names a process-local file descriptor. Pass a named file\(hint).")
-                }
-            }
-
             // reject the mutually-exclusive combos + a malformed color at parse time (before any connection),
             // so it's a clean usage error and is unit-testable without a socket.
             func validate() throws {
+                if session != nil || titleBar { return try validateSession() }
                 if companion, page { throw ValidationError("--page cannot be combined with --companion") }
                 if operation.opID != nil, rowFlag == nil { throw ValidationError("--op-id requires --companion or --page") }
                 if let rowFlag, html == nil && url == nil && markdown == nil { throw ValidationError("\(rowFlag) requires --html, --url or --markdown") }
@@ -740,8 +728,8 @@ struct Session: ParsableCommand {
                     throw ValidationError("\(rowFlag) is full size: it takes no --pane, --size-percent, --width or --height")
                 }
                 if block && wait { throw ValidationError("--block cannot be combined with --wait") }
-                if [command, html, url, image, markdown, text, pdf].compactMap({ $0 }).count != 1 {
-                    throw ValidationError("provide exactly one of COMMAND, --html, --url, --image, --markdown, --text or --pdf")
+                if [command, html, url, image, markdown, text, pdf, folder].compactMap({ $0 }).count != 1 {
+                    throw ValidationError("provide exactly one of COMMAND, --html, --url, --image, --markdown, --text, --pdf, --folder or --session")
                 }
                 try validateNoDescriptorPath()
                 if line != nil, text == nil { throw ValidationError("--line requires --text") }
@@ -762,6 +750,7 @@ struct Session: ParsableCommand {
                 if persistent, url == nil { throw ValidationError("--persistent requires --url") }
                 if browse, url == nil { throw ValidationError("--browse requires --url") }
                 try validateEsc()
+                if ctrlTab, !javascript { throw ValidationError("--ctrl-tab requires --js") }
                 if url != nil, cwd != nil { throw ValidationError("--cwd cannot be combined with --url") }
                 if let backgroundColor, !WatermarkConfig.isValidColorHex(backgroundColor) {
                     throw ValidationError("background-color must be a #rrggbb hex value")
@@ -792,12 +781,13 @@ struct Session: ParsableCommand {
                                                                      javascript: javascript ? true : nil, acceptFiles: acceptFiles ? true : nil,
                                                                      fileDrops: fileDrops ? true : nil,
                                                                      chromeless: chromeless ? true : nil, persistent: persistent ? true : nil,
-                                                                     browse: browse ? true : nil, esc: esc,
+                                                                     browse: browse ? true : nil, esc: esc, ctrlTab: ctrlTab ? true : nil,
                                                                      image: image.map(Overlay.absolutePath),
                                                                      markdownFile: markdown.map(Overlay.absolutePath),
                                                                      textFile: text.map(Overlay.absolutePath),
-                                                                     pdf: pdf.map(Overlay.absolutePath), line: line,
-                                                                     tail: tail, followFile: followFile ? true : nil))))
+                                                                     pdf: pdf.map(Overlay.absolutePath), folder: folder.map(Overlay.absolutePath), line: line,
+                                                                     tail: tail, followFile: followFile ? true : nil, session: session,
+                                                                     titleBar: titleBar ? true : nil))))
             }
 
             func run() throws {
@@ -972,6 +962,27 @@ extension Session.Overlay.Open {
         }
         if text != nil, pageOnly { throw ValidationError("--text takes no \(pageOnlyFlags)") }
         if pdf != nil, pageOnly { throw ValidationError("--pdf takes no \(pageOnlyFlags)") }
+        if folder != nil, pageOnly { throw ValidationError("--folder takes no \(pageOnlyFlags)") }
+    }
+
+    // the app opens a page path in its own process, where a `<(...)` path names its own descriptor;
+    // matched as typed, so parsing never touches the caller's filesystem
+    fileprivate func validateNoDescriptorPath() throws {
+        let pages = [("--html", html), ("--image", image), ("--markdown", markdown), ("--text", text), ("--pdf", pdf), ("--folder", folder)]
+        for (flag, path) in pages {
+            guard let path, path.wholeMatch(of: /\/dev\/fd\/[0-9]+/) != nil else { continue }
+            let hint = flag == "--html" ? ", or use zsh =(...) with --block for self-contained HTML" : ""
+            throw ValidationError("\(flag) \(path) names a process-local file descriptor. Pass a named file\(hint).")
+        }
+    }
+
+    fileprivate func validateLog() throws {
+        guard tail != nil || followFile else { return }
+        if text == nil { throw ValidationError("--tail and --follow-file require --text") }
+        if line != nil { throw ValidationError("--tail and --follow-file cannot be combined with --line") }
+        if let tail, !(1...TextPage.maxTail).contains(tail) {
+            throw ValidationError("--tail must be 1...\(TextPage.maxTail)")
+        }
     }
 
     fileprivate func validateEsc() throws {

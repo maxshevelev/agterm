@@ -14,6 +14,23 @@ public struct ControlSessionTypeOptions: Equatable, Sendable {
     }
 }
 
+/// ControlSessionPanelOpenOptions is `session.overlay.open --session`; `session` is still to be resolved.
+public struct ControlSessionPanelOpenOptions: Equatable, Sendable {
+    public let session: String
+    public let sizePercent: Int
+    public let points: OverlayPointSize
+    public let titleBar: Bool
+    public let follow: Bool
+
+    public init(session: String, sizePercent: Int, points: OverlayPointSize, titleBar: Bool, follow: Bool) {
+        self.session = session
+        self.sizePercent = sizePercent
+        self.points = points
+        self.titleBar = titleBar
+        self.follow = follow
+    }
+}
+
 public struct ControlSessionOverlayOpenOptions: Equatable, Sendable {
     public let command: String
     public let cwd: String?
@@ -36,6 +53,7 @@ public struct ControlSessionOverlayOpenOptions: Equatable, Sendable {
     public let persistent: Bool
     public let browse: Bool
     public let esc: PageEscape?
+    public let ctrlTab: Bool
     /// clicked marks a page opened by a terminal click (`HtmlOverlay.clicked`); the dispatcher never sets it.
     public let clicked: Bool
     /// imagePixels is the probed size of an image page, which travels with it when the presenting Mac shows it.
@@ -49,11 +67,13 @@ public struct ControlSessionOverlayOpenOptions: Equatable, Sendable {
     public var forwarded: Bool { forwardedTo != nil }
     /// markdownLinks is a markdown page's link grant, computed by the app from the file; the dispatcher never sets it.
     public let markdownLinks: MarkdownLinkGrant?
+    /// openedFolder is `HtmlOverlay.openedFolder` of a folder page the app opens; the dispatcher never sets it.
+    public var openedFolder: String?
 
     public init(command: String, cwd: String?, wait: Bool, sizePercent: Int?, backgroundColor: String?,
                 follow: Bool = false, pane: OverlayPane? = nil, page: HtmlSource? = nil, navigation: Bool = false,
                 javascript: Bool = false, acceptFiles: Bool = false, fileDrops: Bool = false, chromeless: Bool = false, persistent: Bool = false,
-                browse: Bool = false, esc: PageEscape? = nil, points: OverlayPointSize = OverlayPointSize(), clicked: Bool = false, imagePixels: ImagePixels? = nil,
+                browse: Bool = false, esc: PageEscape? = nil, ctrlTab: Bool = false, points: OverlayPointSize = OverlayPointSize(), clicked: Bool = false, imagePixels: ImagePixels? = nil,
                 textLog: TextLog? = nil, forwardedTo: Int? = nil, markdownLinks: MarkdownLinkGrant? = nil) {
         self.markdownLinks = markdownLinks
         self.textLog = textLog
@@ -77,6 +97,7 @@ public struct ControlSessionOverlayOpenOptions: Equatable, Sendable {
         self.persistent = persistent
         self.browse = browse
         self.esc = esc
+        self.ctrlTab = ctrlTab
     }
 
     /// with returns these options carrying an image page's probed size.

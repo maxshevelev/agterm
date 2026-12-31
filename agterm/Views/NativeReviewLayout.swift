@@ -307,7 +307,8 @@ final class NativeReviewLayout: NSObject {
         // the row's text asked for first, or the box comes from before the gap opened
         _ = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
         let box = layout.boundsRect(for: cell, at: glyph, effectiveRange: nil)
-        return box.maxY + view.body.textContainerOrigin.y - cell.width(for: .border, edge: .maxY) - gap.height + above
+        let bar = (cell.table as? MarkdownTable)?.barRoom(below: cell) ?? 0
+        return box.maxY - bar + view.body.textContainerOrigin.y - cell.width(for: .border, edge: .maxY) - gap.height + above
     }
 
     /// frame is where item `id` sits in the text view, placed there or not; nil while a closed section hides it.
@@ -349,8 +350,6 @@ final class NativeReviewLayout: NSObject {
     var headingRow: (text: String, frame: NSRect)? {
         heading.map { ($0, NSRect(x: view.visibleArea.minX, y: view.body.margin, width: view.visibleArea.width, height: view.theme.lineHeight)) }
     }
-
-    func covers(_ point: NSPoint) -> Bool { cards.values.contains { !$0.host.view.isHidden && $0.host.view.frame.contains(point) } }
 
     func close() {
         cards.values.forEach { $0.host.view.removeFromSuperview() }

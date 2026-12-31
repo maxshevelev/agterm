@@ -1,5 +1,57 @@
 # Changelog
 
+## v0.51.1 - 2026-12-31
+
+### Improved
+
+- `--ctrl-tab` with `--js` lets a page opened by `agtermctl session overlay open` use Ctrl-Tab and Ctrl-Shift-Tab for its own tabs. A press the page does not use still switches sessions, and the iPhone ignores the flag #1520 @umputun
+- the file list of a Files page and of a diff review follows the sidebar's font size @umputun
+- page sessions report an empty `surfaces` list in `agtermctl tree --json`, and their Split and Scratch buttons are disabled #1516 @quetz
+
+### Bug Fixes
+
+- an email address in a Markdown review could crash agterm, and then crash it at every start, because open reviews come back at launch. It happened when more text followed the address in the same paragraph. If this keeps 0.50.0 or 0.51.0 from starting, install this version over it and leave the review's folder in place: agterm opens the review again with its saved notes #1522 @umputun
+- a review that stops agterm while it opens no longer stops every start after that. The next start shows a line in its place, with Open Again and Cancel, and keeps its notes. A crash or force quit can hold back other reviews that were opening at the same moment, one click each #1525 @umputun
+- while a restored page session waited to reconnect to another Mac, Toggle Terminal Zoom could start a local shell in it, and a configuration editor or a custom command's error could keep the page from opening #1516 @quetz
+- a page attached from an agterm-server host stopped answering while its close could still be undone, and `agtermctl session overlay show` on a page session answered `hidden` for a page on screen @umputun
+
+## v0.51.0 - 2026-12-30
+
+### New Features
+
+- **Files page and folder reviews.** File ▸ Files shows the pane's git checkout as a tree, with the selected file beside it. Outside git it opens the current folder. The tree marks changes since the branch left the main branch, or since the last commit if agterm cannot identify the main branch. Diff shows the open file's changes in place. The page follows changes on disk and never edits a file. You can bind `open_files` to a key in `keymap.conf`, and `agtermctl session overlay open --folder DIR` opens a folder you name, except `/` and your home. `agtermctl review open --folder DIR` takes notes and questions on any file of the folder. Both work on the iPhone and with other hosts. Update both ends #1497 @umputun
+- **Install Hub in the Help menu.** It opens [agterm-hub](https://github.com/umputun/agterm-hub), a page that gives work to Claude Code sessions and shows what each of them does. When the hub is missing, it is installed first, with Homebrew or from its latest release on GitHub #1506 @umputun
+- **Show another session in a panel.** `agtermctl session overlay open --session ID` shows another session's visible Live panes over the current session, and you can type in them there. If the split is hidden, only the selected pane appears. `--title-bar` adds the session's title and a close button. The panel takes control of the panes it shows and sets their size. Click a pane in its original session to take it back. Closing the panel leaves the session running. The iPhone app does not show these panels #1511 @umputun
+- **Scripts and HTML pages can talk both ways.** A local session page opened with `--html --js` can offer functions through `agterm.expose()`. `agtermctl tree --json` lists them as `methods`. Run one on the same Mac with `agtermctl call PAGE_UUID:group.method`. A page shown on another Mac or an iPhone can send events with `agterm.emit()` just as a local page can. Read them on the host that opened the page with `agtermctl events --kind page` or an `on page` hook in `hooks.conf`. If you run `agtermctl events` without `--kind`, restart it with the updated CLI. The 0.50.0 listener exits on the first page event #1483 #1492 #1493 @quetz
+- HTML pages get the sidebar's color as `--agterm-sidebar-background`. An open page takes a new tint at its next load #1501 @umputun
+- the command reference has a new section, Socket requests, for programs that talk to the control socket without `agtermctl` #1506 @umputun
+
+### Improved
+
+- **Live sessions keep Accessibility, Screen Recording and the microphone across app updates.** A session that stayed open while agterm updated could lose them. Sessions started by 0.50.0 or earlier still can, until you restart the pane, which stops what runs in it. Local network access can still stop after an update #1491 @umputun
+- **Wide markdown tables scroll sideways** on the Mac, where their columns were squeezed until words broke into pieces. In a review on the iPhone they scroll too #1484 @umputun
+- text viewers, markdown pages and reviews on the Mac share one saved zoom level. Text starts at the terminal size in Settings. A `--render` review starts at the page's own size. Changing the zoom no longer resizes web pages #1486 @umputun
+- a mouse wheel scrolls text, log, diff, markdown and review pages 4 times as far per step as before, the same as web pages. Trackpad scrolling is unchanged #1482 @umputun
+- in a review, Ctrl-Enter works like ⌘-Enter #1508 @umputun
+- `agtermctl insert --submit` saves the text it typed into a review's note or answer, where it only added a line before. The review stays open #1513 @umputun
+- the pointer turns into a hand over buttons, cards and line numbers in reviews, page lists and Find #1487 @umputun
+- iPhone app: you can scroll the terminal's history on the phone while it reconnects, and switching apps while offline no longer leaves the pane blank. Keys typed during that time are dropped #1476 @bot-rogerthat
+- `recent-projection` cookbook recipe: pressing its shortcut again returns to the full sidebar tree #1505 @korjavin
+
+### Bug Fixes
+
+- **A pane overlay could return 0 without running its command.** It happened to `agtermctl session overlay open --pane left --block COMMAND` right after another overlay closed on that pane #1496 @bot-rogerthat
+- **A markdown table inside a quote crashed agterm** #1484 @umputun
+- in a rendered review, ⌘-Enter pressed outside an open note could submit the review instead of only saving the note #1508 @umputun
+- Ctrl-1, Ctrl-2 and the other pane-focus shortcuts typed in the quick terminal moved the focus in the window behind it #1511 @umputun
+- clicks in a review, a page or a terminal could leave the keyboard with another pane or with a question, so the next keys went there #1486 #1488 @umputun
+- Esc in a review's note could delete or replace what a command had just written at the same place #1497 @umputun
+- `agtermctl call session.overlay.submit` and `session.overlay.reload` ignored a page ID in `--args` and acted on the page of the target session, the active one by default. They now refuse arguments they do not use #1485 @umputun
+- `agtermctl font` with `--pane right` was refused under an open page when the right pane had not started, and `agtermctl review open --fit` was ignored for an empty file with cards #1488 @umputun
+- an HTML page that called `window.stop()` stayed marked as loading, and one whose reload failed could hide the error when an older load finished late #1499 @umputun
+- after panes were swapped on the host, a window attached from another Mac showed the left pane's directory for both #1502 @umputun
+- iPhone app: a page offered to the phone stayed over the terminal and blocked typing when its pane had closed on the Mac #1512 @umputun
+
 ## v0.50.0 - 2026-12-28
 
 ### New Features

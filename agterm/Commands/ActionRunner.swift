@@ -135,7 +135,7 @@ final class ActionRunner {
     /// its selection. A sessionless focused surface routes through `runFromSessionlessSurface`.
     func runFromKeybind(_ command: CustomCommand, focusedSurface: GhosttySurfaceView?) {
         guard let focusedSurface else { return runNoSurface(command) }
-        guard let session = focusedSurface.session, let store = store(owning: session) else {
+        guard let session = focusedSurface.session, let store = library.store(owning: session) else {
             runFromSessionlessSurface(command, focusedSurface: focusedSurface)
             return
         }
@@ -143,17 +143,6 @@ final class ActionRunner {
         // even before the flag catches up.
         let pane: CommandContext.Pane = (session.splitSurface as? GhosttySurfaceView) === focusedSurface ? .right : .left
         spawn(command, for: session, in: store, selectionSurface: focusedSurface, pane: pane)
-    }
-
-    /// The open store holding `session` itself. Matched by object identity rather than through
-    /// `store(forSession:)`, which answers with the first window carrying that id and a snapshot written by
-    /// an older build can put one id in two windows.
-    private func store(owning session: Session) -> AppStore? {
-        for windowID in library.openIDs() {
-            guard let store = library.store(for: windowID) else { continue }
-            if store.workspaces.contains(where: { $0.sessions.contains { $0 === session } }) { return store }
-        }
-        return nil
     }
 
     /// Resolve the surface and its owning store together, since a session id can repeat across windows.
@@ -177,7 +166,7 @@ final class ActionRunner {
     private func sessionlessPane(of surface: GhosttySurfaceView, in session: Session) -> CommandContext.Pane? {
         if (session.scratchSurface as? GhosttySurfaceView) === surface { return .scratch }
         let overlayPane = session.paneOverlayRole(of: surface)
-        guard overlayPane != nil || (session.overlaySurface as? GhosttySurfaceView) === surface else {
+        guard overlayPane != nil || session.sessionOverlayHolds(surface) else {
             return nil
         }
         // what is underneath is what `topmostSurface` resolves once this overlay closes, and that is the
@@ -298,7 +287,7 @@ final class ActionRunner {
     /// session holds now (the quick terminal, a closed split).
     private func clickedPane(_ surface: GhosttySurfaceView) -> (Session, AppStore, CommandContext.Pane)? {
         // a closed split keeps its weak session pointer while the view lives, so only slot membership names a pane
-        if let session = surface.session, let store = store(owning: session) {
+        if let session = surface.session, let store = library.store(owning: session) {
             if (session.surface as? GhosttySurfaceView) === surface { return (session, store, .left) }
             if (session.splitSurface as? GhosttySurfaceView) === surface { return (session, store, .right) }
             return nil
@@ -312,6 +301,21 @@ final class ActionRunner {
         return nil
     }
 
+    /// localSessionEnvironment is what a command of the selected session runs with, nil when no session of this Mac is selected.
+    func localSessionEnvironment() -> [String: String]? {
+        guard let store = library.activeStore, let session = store.activeSession, session.remoteHost == nil else { return nil }
+        let pane: CommandContext.Pane = session.focusedPane == .right ? .right : .left
+        return Self.processEnvironment(adding: context(for: session, in: store, selectionSurface: nil, pane: pane).environment())
+    }
+
+    private static func processEnvironment(adding extra: [String: String]) -> [String: String] {
+        var environment = ProcessInfo.processInfo.environment.merging(extra) { _, new in new }
+        environment["PATH"] = CommandPath.widened(environment["PATH"],
+                                                  bundledCLIDirectory: CLIInstaller.bundledTool?
+                                                      .deletingLastPathComponent().path)
+        return environment
+    }
+
     /// launch starts `line` as a detached `/bin/sh -c` with `extra` exported over the app environment, in `cwd`
     /// (nil inherits the app's). `PATH` is widened first (`CommandPath`): the app's own is launchd's, and `sh -c`
     /// runs no profile, so a bare `agtermctl` would exit 127. Only commands opting into failure panels capture
@@ -321,11 +325,7 @@ final class ActionRunner {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
         process.arguments = ["-c", line]
-        var environment = ProcessInfo.processInfo.environment.merging(extra) { _, new in new }
-        environment["PATH"] = CommandPath.widened(environment["PATH"],
-                                                  bundledCLIDirectory: CLIInstaller.bundledTool?
-                                                      .deletingLastPathComponent().path)
-        process.environment = environment
+        process.environment = Self.processEnvironment(adding: extra)
         // detached commands must not inherit the app's launch-dependent stdio.
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
@@ -372,5 +372,13 @@ final class ActionRunner {
         if let refusal = failureHud.open(sessionID, spec, command.errorPane) {
             logger.notice("custom command \"\(command.name, privacy: .public)\" failed (\(reason, privacy: .public)); no failure panel: \(refusal, privacy: .public)")
         }
+    }
+}
+
+extension WindowLibrary {
+    /// store(owning:) matches by object identity because older snapshots can repeat a session id across windows.
+    func store(owning session: Session) -> AppStore? {
+        openIDs().lazy.compactMap { self.store(for: $0) }
+            .first { $0.workspaces.contains { $0.sessions.contains { $0 === session } } }
     }
 }

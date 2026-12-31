@@ -5,9 +5,11 @@ import AgtermResponsibility
 import agtermCore
 
 final class SessionHostClientTests: XCTestCase {
-    static func hostPaths(socketDirectory: String) throws -> SessionHost.Paths {
-        let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/agterm-session-host").path
-        return try SessionHost.paths(socketDirectory: socketDirectory, key: XCTUnwrap(HelperEndpointKey.shared.key(helper: helper)))
+    // macOS can take longer than the app's 2 s key timeout to check a fresh helper copy
+    static func hostPaths(socketDirectory: String, helper: URL) throws -> SessionHost.Paths {
+        let key = try ZmxClient.run(.init(executablePath: helper.path, arguments: ["key"], environment: [:],
+                                          timeout: 30, mergesStderr: false))
+        return try SessionHost.paths(socketDirectory: socketDirectory, key: key.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     func testTwoRacingClientsUseOneRoot() throws {
@@ -48,7 +50,6 @@ final class SessionHostClientTests: XCTestCase {
             executable = bundle.appendingPathComponent("Contents/MacOS/agterm-session-host")
             zmx = bundle.appendingPathComponent("Contents/MacOS/zmx")
             let socketDir = directory.appendingPathComponent("pane").path
-            paths = try SessionHostClientTests.hostPaths(socketDirectory: socketDir)
             environment = ["ZMX_DIR": socketDir, "ZMX_SESSION": "", "ZMX_SESSION_PREFIX": "", "ZMX_NO_DETACH_KEY": "1",
                            "SHELL": "/bin/sh", "HOME": directory.path, "PATH": "/usr/bin:/bin", "TERM": "xterm-256color", "CLIENT_MARKER": "unique pane value"]
             try FileManager.default.createDirectory(at: executable.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -57,6 +58,7 @@ final class SessionHostClientTests: XCTestCase {
             try FileManager.default.copyItem(at: repo.appendingPathComponent("agterm/Resources/zmx/zmx"), to: zmx)
             let info = ["CFBundleIdentifier": bundleID, "CFBundleExecutable": "agterm-session-host"]
             try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0).write(to: bundle.appendingPathComponent("Contents/Info.plist"))
+            paths = try SessionHostClientTests.hostPaths(socketDirectory: socketDir, helper: executable)
             try FileManager.default.createDirectory(at: URL(fileURLWithPath: paths.ownerLock).deletingLastPathComponent(), withIntermediateDirectories: true)
             try FileManager.default.createDirectory(at: evidenceDirectory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         }

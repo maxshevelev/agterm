@@ -22,6 +22,43 @@ struct AppStoreCompanionsTests {
         #expect(recent.load().first?.session?.companions?.first?.page == descriptor)
     }
 
+    // a row attached from another host waits without its page, when no occupied slot refuses for it
+    @Test(arguments: [false, true])
+    func aPageRowTakesNoTerminalAndNoCover(filled: Bool) throws {
+        let store = makeStore()
+        let row = try #require(store.addSession(toWorkspace: store.addWorkspace(name: "work").id, cwd: "/page", content: .page))
+        let page = HtmlOverlay(source: .file(path: "/tmp/p.html", grantRoot: nil))
+        if filled { #expect(store.openHtmlOverlay(row.id, pane: nil, overlay: page, sizePercent: nil) == nil) }
+
+        #expect(!store.openOverlay(row.id, command: "top"))
+        #expect(!store.openHeadlessHud(row.id, spec: HudSpec(message: "hi")))
+        store.setSplitVisibility(row.id, shown: true)
+        store.toggleScratch(row.id)
+        store.recordLiveScratch(row.id, identity: UUID())
+        row.splitInitialCommand = "top"
+        row.hasSplit = true
+        row.isSplit = true
+
+        #expect(!row.hasSplit && row.splitPaneIdentity == nil)
+        #expect(!row.scratchActive && row.scratchDaemon == nil)
+        #expect(row.htmlOverlay?.id == (filled ? page.id : nil))
+        #expect(row.overlayActive == filled)
+        for identity in [row.id, row.paneIdentity] {
+            #expect(row.paneRole(forToken: identity.uuidString) == nil)
+            #expect(row.paneRole(forIdentity: identity) == nil)
+        }
+        #expect(store.livePanes(of: row).isEmpty)
+        store.selectSession(row.id)
+        #expect(store.activeSession === row)
+        #expect(TerminalZoomController.resolveTarget(store: store) == nil)
+        #expect(!TerminalZoomController.isTargetValid(.session(row.id, .primary), in: store))
+        if filled {
+            let second = HtmlOverlay(source: .file(path: "/tmp/q.html", grantRoot: nil))
+            #expect(store.openHtmlOverlay(row.id, pane: nil, overlay: second, sizePercent: nil) == .alreadyOpen)
+            #expect(store.htmlPagePlace(page.id)?.placement == .base)
+        }
+    }
+
     // a copied codex kept its parent's session id in argv and sent its replies into the parent's pane
     @Test func duplicateAsCompanionRebindsTheSourcesIdentitiesInBothPanes() throws {
         let g = try CompanionGroup()
@@ -239,6 +276,20 @@ struct AppStoreCompanionsTests {
         #expect(parent.primaryRespawns == 1)
     }
 
+    @Test func aRespawnReportsItsShownSplitGone() throws {
+        final class Events: @unchecked Sendable { var visibility: [String?] = [] }
+        let events = Events()
+        let store = makeStore { if $0.kind == .paneSplit { events.visibility.append($0.payload.status) } }
+        let parent = try #require(store.addSession(toWorkspace: store.addWorkspace(name: "work").id, cwd: "/start"))
+        _ = try store.addCompanion(to: parent.id).get()
+        store.setSplitVisibility(parent.id, shown: true)
+
+        #expect(store.closePrimaryPane(parent.id) == .respawned)
+
+        #expect(!parent.hasSplit)
+        #expect(events.visibility == ["shown", "hidden"])
+    }
+
     // a new split ran the command, in the folder, of the never-shown split the respawn had discarded
     @Test func aRespawnForgetsAHiddenSplit() throws {
         let store = makeStore()
@@ -247,7 +298,6 @@ struct AppStoreCompanionsTests {
         _ = try store.addCompanion(to: parent.id).get()
         parent.surface = SpySurface()
         parent.hasSplit = true
-        parent.splitPaneIdentity = UUID()
         parent.splitInitialCommand = "lazygit"
         parent.splitCommandWait = true
         parent.splitForegroundCommand = ["htop"]

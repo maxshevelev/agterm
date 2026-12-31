@@ -20,7 +20,7 @@ public enum SwapRefusal: Equatable, Sendable {
 
 extension AppStore {
     /// Clamp a primary-pane split fraction to `splitRatioMin...splitRatioMax`.
-    public static func clampSplitRatio(_ ratio: Double) -> Double {
+    public nonisolated static func clampSplitRatio(_ ratio: Double) -> Double {
         min(splitRatioMax, max(splitRatioMin, ratio))
     }
 
@@ -33,7 +33,7 @@ extension AppStore {
         if !ended.isEmpty { endPresentations(of: ended) }
         // every pane, an attached one included: its daemon is not ours to kill, its lead state is
         for session in sessions {
-            ([session.paneIdentity] + [session.splitPaneIdentity, session.localScratchIdentity].compactMap { $0 })
+            [session.terminalIdentity, session.splitPaneIdentity, session.localScratchIdentity].compactMap { $0 }
                 .filter { !held.panes.contains($0) }
                 .forEach {
                     ZmxLeadBook.shared.forget(pane: $0)
@@ -72,7 +72,7 @@ extension AppStore {
     /// an axis it is the axis-specific UI command: the same shown axis hides, another shown axis transposes,
     /// and a hidden or absent split is shown in the requested arrangement.
     public func toggleSplit(_ sessionID: UUID, axis: SplitAxis? = nil, focusesNewSplit: Bool = true) {
-        guard let session = session(withID: sessionID) else { return }
+        guard let session = session(withID: sessionID), session.content == .terminal else { return }
         let show: Bool
         if let axis {
             show = !session.isSplit || session.splitAxis != axis
@@ -83,38 +83,52 @@ extension AppStore {
         setSplitVisibility(session, shown: show, focusesNewSplit: focusesNewSplit)
     }
 
+    /// Opens a new split with its launch settings in place before the first visibility event and save.
+    /// Returns false for a missing session, a page, or an occupied slot (including a hidden or prepared split).
+    /// Use `setSplitVisibility` to show an existing split without changing its launch.
+    @discardableResult
+    public func openSplit(_ sessionID: UUID, command: String? = nil, wait: Bool = false, cwd: String? = nil,
+                          axis: SplitAxis? = nil, focusesNewSplit: Bool = true) -> Bool {
+        guard let session = session(withID: sessionID), session.content == .terminal, session.splitTerminal == nil else { return false }
+        let terminal = TerminalBlock(initialCwd: cwd.map(TerminalText.sanitized), initialCommand: command, commandWait: wait)
+        openSplit(session, terminal: terminal, axis: axis ?? session.splitAxis, focusesNewSplit: focusesNewSplit)
+        return true
+    }
+
+    func openSplit(_ session: Session, terminal: TerminalBlock, axis: SplitAxis, focusesNewSplit: Bool) {
+        session.split.install(terminal, shown: true, axis: axis, focused: focusesNewSplit)
+        finishSplitVisibility(session, wasShown: false)
+    }
+
     /// Idempotently shows or hides a split, optionally selecting its arrangement when showing. Hiding never
     /// changes the stored axis, so generic hide/show and a later same-axis command preserve the layout.
     /// It records no pane choice: another host's layout comes through here too, so a user's hide records its own.
     /// `focusesNewSplit` false keeps a new split's primary focused, for a split another Mac asked for.
     public func setSplitVisibility(_ sessionID: UUID, shown: Bool, axis: SplitAxis? = nil, focusesNewSplit: Bool = true) {
-        guard let session = session(withID: sessionID) else { return }
+        guard let session = session(withID: sessionID), session.content == .terminal else { return }
         if shown, let axis { session.splitAxis = axis }
         setSplitVisibility(session, shown: shown, focusesNewSplit: focusesNewSplit)
     }
 
     private func setSplitVisibility(_ session: Session, shown: Bool, focusesNewSplit: Bool = true) {
+        if shown, session.splitTerminal == nil {
+            openSplit(session, terminal: TerminalBlock(), axis: session.splitAxis, focusesNewSplit: focusesNewSplit)
+            return
+        }
         let wasShown = session.isSplit
         // hiding a shown split unmounts its right host, so the pacer must stop expecting that key
         if !shown, session.isSplit, let split = session.splitPaneIdentity { launchPaneDrop?([split]) }
+        // A legacy caller can prepare a terminal before showing it. A hidden split already has a focus choice.
+        if shown, !session.hasSplit { session.splitFocused = focusesNewSplit }
         session.isSplit = shown
-        // a NEW split focuses the new (right) pane; RE-showing a hidden one keeps the pane focused before
-        // hiding, so a hide/show round-trip (the tmux-style zoom script) doesn't jerk focus right. hiding
-        // leaves `hasSplit`/`splitFocused` set — indicators persist, the focused pane shows maximized — and
-        // only `closeSplit` clears them.
-        if session.isSplit {
-            let isNewSplit = !session.hasSplit
-            session.hasSplit = true
-            if isNewSplit {
-                // Every split-creating path must mint this identity before exposing the pane.
-                session.splitPaneIdentity = UUID()
-                session.splitFocused = focusesNewSplit
-            }
-        }
+        finishSplitVisibility(session, wasShown: wasShown)
+    }
+
+    private func finishSplitVisibility(_ session: Session, wasShown: Bool) {
         // hiding the split un-renders a pane, so an overlay opened on it that has not realized yet would sit
         // active with no surface and no program forever.
         dropUnrealizedPaneOverlays(of: session)
-        if wasShown != shown { emitPaneVisibility(.paneSplit, session: session, shown: shown) }
+        if wasShown != session.isSplit { emitPaneVisibility(.paneSplit, session: session, shown: session.isSplit) }
         savePaneLayout(session)
     }
 
@@ -130,8 +144,8 @@ extension AppStore {
         return applied
     }
 
-    /// Exchanges two role-mutable pane slots and every pane-owned field. Layout stays fixed; focus follows the
-    /// terminal.
+    /// Exchanges two role-mutable panes: their terminals and what covers or marks each. Layout stays fixed; focus
+    /// follows the terminal.
     @discardableResult
     public func swapPanes(_ sessionID: UUID, allowingUnrealized: Bool = false) -> SwapRefusal? {
         guard let session = session(withID: sessionID) else { return .noSession }
@@ -154,35 +168,7 @@ extension AppStore {
             splitRole.setPaneRole(.primary)
         }
 
-        let primaryCwd = session.currentCwd ?? session.initialCwd
-        let splitCwd = session.splitCwd ?? session.initialSplitCwd ?? primaryCwd
-        (session.surface, session.splitSurface) = (session.splitSurface, session.surface)
-        if let splitPaneIdentity = session.splitPaneIdentity {
-            session.splitPaneIdentity = session.paneIdentity
-            session.paneIdentity = splitPaneIdentity
-        }
-        session.currentCwd = splitCwd
-        session.splitCwd = primaryCwd
-        session.initialSplitCwd = primaryCwd
-        (session.oscTitle, session.splitTitle) = (session.splitTitle, session.oscTitle)
-        let sampled = session.sampledDirectories
-        (session.foregroundCommand, session.splitForegroundCommand) =
-            (session.splitForegroundCommand, session.foregroundCommand)
-        (session.sampledDirectories[.left], session.sampledDirectories[.right]) = (sampled[.right], sampled[.left])
-        (session.restoreCommand, session.splitRestoreCommand) =
-            (session.splitRestoreCommand, session.restoreCommand)
-        (session.pendingRestoreCommand, session.pendingSplitRestoreCommand) =
-            (session.pendingSplitRestoreCommand, session.pendingRestoreCommand)
-        (session.pendingForegroundCommand, session.pendingSplitForegroundCommand) =
-            (session.pendingSplitForegroundCommand, session.pendingForegroundCommand)
-        (session.initialCommand, session.splitInitialCommand) =
-            (session.splitInitialCommand, session.initialCommand)
-        (session.commandWait, session.splitCommandWait) = (session.splitCommandWait, session.commandWait)
-        (session.leftOverlay, session.rightOverlay) = (session.rightOverlay, session.leftOverlay)
-        (session.leftOverlaySurface, session.rightOverlaySurface) =
-            (session.rightOverlaySurface, session.leftOverlaySurface)
-        (session.leftOverlayExitCode, session.rightOverlayExitCode) =
-            (session.rightOverlayExitCode, session.leftOverlayExitCode)
+        session.swapTerminals()
         session.remoteOverlays.swapPanes()
         if holdsPaneOverlay(session) { scheduleTreeChanged() }
         // rendered text files are keyed by pane identity, which swapped above, so they follow without a move
@@ -232,7 +218,7 @@ extension AppStore {
     /// The pane, its identity and its persisted pins stay.
     public func clearPaneOwnedState(_ sessionID: UUID, pane: StatusPane) {
         guard let session = session(withID: sessionID), pane != .scratch else { return }
-        let identity = pane == .left ? session.paneIdentity : session.splitPaneIdentity
+        let identity = pane == .left ? session.terminalIdentity : session.splitPaneIdentity
         if let identity, session.hudPaneIdentity == identity { closeHud(sessionID) }
         if let identity, session.askPaneIdentity == identity { session.cancelPendingAsk() }
         if let identity { heldQuestions?.handBack(pane: identity) }
@@ -283,8 +269,6 @@ extension AppStore {
             session.daemonBackedPanes.remove(split)
         }
         let wasShown = session.isSplit
-        session.isSplit = false
-        session.hasSplit = false
         session.splitFocused = false
         session.dropPaneChoice()
         if let token = session.progressToken(of: .split) { clearProgress(token: token, reason: .closed) }
@@ -332,72 +316,38 @@ extension AppStore {
     /// row promotes a pane its server already promoted, whose attach may still be starting.
     func promoteSplit(_ session: Session) {
         let survivor = session.splitSurface
+        let wasShown = session.isSplit
         defer { savePaneLayout(session) }
         if session.hudPaneIdentity == session.paneIdentity { closeHud(session.id) }
         if session.askPaneIdentity == session.paneIdentity { session.cancelPendingAsk() }
         heldQuestions?.handBack(pane: session.paneIdentity)
         cancelReviews(ofPanes: [session.paneIdentity], in: session)
+        let exited = session.paneIdentity
         let priorPrimary = session.surface // the exiting pane, torn down below; scopes the search reset
         if let token = session.progressToken(of: .primary) { clearProgress(token: token, reason: .closed) }
         priorPrimary?.teardown()
         survivor?.promoteToPrimaryPane()
-        session.surface = survivor
-        session.splitSurface = nil
-        session.daemonBackedPanes.remove(session.paneIdentity)
-        if heldElsewhere?().panes.contains(session.paneIdentity) != true {
-            ZmxLeadBook.shared.forget(pane: session.paneIdentity)
-            RemoteEndBook.shared.clear(pane: session.paneIdentity)
-            disposeMailboxes([session.paneIdentity])
-        }
         // the survivor's override moves left with it; its text file is keyed by the identity promoted below
         dropPaneBackground(.left, of: session)
         (session.paneBackgrounds.left, session.paneBackgrounds.right) = (session.paneBackgrounds.right, nil)
-        session.paneIdentity = session.splitPaneIdentity ?? UUID()
-        session.splitPaneIdentity = nil
-        let wasShown = session.isSplit
-        session.isSplit = false
-        session.hasSplit = false
+        // a torn-down left overlay and a right one changing role both move the tree's pane slots
+        if holdsPaneOverlay(session) { scheduleTreeChanged() }
+        // the exiting primary's overlay ends in its slot, before the survivor takes the slot with its own overlay
+        // and exit code
+        if let page = session.paneOverlay(.left)?.html { dropPageCandidate(page.id.uuidString, in: session) }
+        clearProgress(of: session.leftOverlaySurface, reason: .closed)
+        session.teardownPaneOverlay(.left)
+        session.promoteSplitTerminal()
+        session.daemonBackedPanes.remove(exited)
+        if heldElsewhere?().panes.contains(exited) != true {
+            ZmxLeadBook.shared.forget(pane: exited)
+            RemoteEndBook.shared.clear(pane: exited)
+            disposeMailboxes([exited])
+        }
         session.splitFocused = false
         session.dropPaneChoice()
         session.splitAxis = .leftRight
         session.splitRatio = nil // promoted to a single pane; a later split should open even, not stale
-        // creation identity follows the surviving pane, replacing the exited primary's command outright.
-        session.initialCommand = session.splitInitialCommand
-        session.commandWait = session.splitCommandWait
-        // migrate the split's metadata up, then clear the split fields so nothing describes a gone pane. cwd
-        // prefers the split's live PWD, then `initialSplitCwd` (a restored split whose shell hasn't emitted
-        // OSC yet), falling back to the exited primary's only when the split has none. title is replaced
-        // OUTRIGHT (nil clears it) so the dead primary's can't linger, likewise foregroundCommand.
-        session.currentCwd = session.splitCwd ?? session.initialSplitCwd ?? session.currentCwd
-        session.oscTitle = session.splitTitle
-        let sampledDirectory = session.sampledDirectories[.right]
-        session.foregroundCommand = session.splitForegroundCommand
-        session.sampledDirectories[.left] = sampledDirectory
-        // the restore-command override follows the survivor, BOTH halves: the persisted pin (so the next
-        // launch restores the promoted pane's command, not the dead primary's) and the payload still armed
-        // for this launch (so a surface built after promotion still runs it).
-        session.restoreCommand = session.splitRestoreCommand
-        session.pendingRestoreCommand = session.pendingSplitRestoreCommand
-        session.pendingForegroundCommand = session.pendingSplitForegroundCommand
-        session.pendingSplitForegroundCommand = nil
-        // with no survivor surface the primary factory attaches the pane, and starts it here if its daemon is gone
-        if survivor == nil, session.remoteHost == nil, let cwd = session.currentCwd { session.initialCwd = cwd }
-        session.splitCwd = nil
-        session.splitTitle = nil
-        session.initialSplitCwd = nil
-        session.splitForegroundCommand = nil
-        session.splitRestoreCommand = nil
-        session.pendingSplitRestoreCommand = nil
-        session.splitInitialCommand = nil
-        session.splitCommandWait = false
-        // the pane overlays follow their panes: the exiting primary's dies with it, the survivor's moves into
-        // the left slot WITH its exit code, so `session.overlay.result --pane left` still answers afterwards.
-        // a torn-down left overlay and a right one changing role both move the tree's pane slots
-        if holdsPaneOverlay(session) { scheduleTreeChanged() }
-        if let page = session.paneOverlay(.left)?.html { dropPageCandidate(page.id.uuidString, in: session) }
-        clearProgress(of: session.leftOverlaySurface, reason: .closed)
-        session.teardownPaneOverlay(.left)
-        session.promotePaneOverlay()
         dropRemoteOverlay(.left, of: session)
         session.remoteOverlays.promoteRight()
         // reset search only if the torn-down primary owned the bar (or the weak ref already dangled), so a
@@ -438,14 +388,14 @@ extension AppStore {
     private func hasLiveSplit(_ session: Session, survivor: (any TerminalSurface)?) -> Bool {
         // a hidden split the origin added has no surface until shown, and still runs there
         guard headless else {
-            guard survivor == nil, let split = session.splitPaneIdentity else { return survivor != nil }
+            guard survivor == nil, let split = session.openSplitIdentity else { return survivor != nil }
             // a split hidden since a Live launch has no surface either; only its socket gone proves it ended
             guard let state = session.remotePresentation else {
                 return session.locallyManagedPaneIdentities.contains(split) && daemonProbe.map { $0(split) != .absent } == true
             }
             return !state.binding.catalogOwned && state.binding.remotePane(forLocal: split) != nil
         }
-        return session.splitPaneIdentity.map(session.daemonBackedPanes.contains) ?? false
+        return session.openSplitIdentity.map(session.daemonBackedPanes.contains) ?? false
     }
 
     /// markSessionEnded keeps a headless session whose last live pane's daemon was lost, rather than closing it:
@@ -454,7 +404,7 @@ extension AppStore {
         guard let session = session(withID: sessionID), !session.ended else { return }
         session.ended = true
         clearPaneProgress(of: session, reason: .exited)
-        disposeMailboxes([session.paneIdentity] + [session.splitPaneIdentity].compactMap { $0 })
+        disposeMailboxes([session.terminalIdentity, session.splitPaneIdentity].compactMap { $0 })
         session.daemonBackedPanes.removeAll()
         scheduleTreeChanged()
         save()
@@ -468,23 +418,14 @@ extension AppStore {
         save()
     }
 
-    // `restore.capture` can fill the capture slot mid-run, so the captured command goes too
     func forgetSplit(of session: Session) {
         dropPaneBackground(.right, of: session)
-        session.splitPaneIdentity = nil
-        session.splitCwd = nil
-        session.initialSplitCwd = nil
-        session.splitTitle = nil
-        session.splitAxis = .leftRight
-        session.splitRatio = nil
-        session.splitRestoreCommand = nil
-        session.pendingSplitRestoreCommand = nil
-        session.splitForegroundCommand = nil
-        session.pendingSplitForegroundCommand = nil
-        session.splitInitialCommand = nil
-        session.splitCommandWait = false
+        if let page = session.paneOverlay(.right)?.html { dropPageCandidate(page.id.uuidString, in: session) }
         clearProgress(of: session.rightOverlaySurface, reason: .closed)
         session.teardownPaneOverlay(.right)
+        session.releaseSplitTerminal()
+        session.splitAxis = .leftRight
+        session.splitRatio = nil
         dropRemoteOverlay(.right, of: session)
     }
 
@@ -546,7 +487,7 @@ extension AppStore {
 
     /// Opens an ephemeral overlay terminal on a session running `command` (e.g. a TUI). The surface is
     /// created lazily by the detail pane and runs the command as its process; `closeOverlay` tears it down
-    /// when the program exits. False for an unknown session or one already showing a caller's PROGRAM — a
+    /// when the program exits. False for an unknown session, a page row, or one already showing a caller's PROGRAM — a
     /// HUD instead yields the slot, since it is a message about work in flight and nothing is lost by
     /// replacing it. NOT persisted.
     /// - `sizePercent` (clamped to 1...100) requests a *floating* overlay: an opaque framed panel at that
@@ -558,7 +499,7 @@ extension AppStore {
                                                wait: Bool = false, sizePercent: Int? = nil,
                                                points: OverlayPointSize = OverlayPointSize(),
                                                backgroundColor: String? = nil) -> Bool {
-        guard let session = session(withID: sessionID) else { return false }
+        guard let session = session(withID: sessionID), session.content == .terminal else { return false }
         if session.hudActive { closeOverlay(sessionID) }
         guard !session.overlayActive else { return false }
         session.overlaySlotGeneration += 1
@@ -658,6 +599,7 @@ extension AppStore {
         clearProgress(of: session.overlaySurface, reason: .closed)
         session.overlaySurface?.teardown()
         session.overlaySurface = nil
+        session.discardSessionPanel()
         let page = session.htmlOverlay
         HtmlOverlayReleases.shared.release(page)
         session.htmlOverlay = nil
@@ -759,10 +701,10 @@ extension AppStore {
         guard let overlay = session.paneOverlay(pane) else { return }
         if let page = overlay.html { dropPageCandidate(page.id.uuidString, in: session) }
         HtmlOverlayReleases.shared.release(overlay.html)
-        session.setPaneOverlay(nil, pane: pane)
         clearProgress(of: session.paneOverlaySurface(pane), reason: .closed)
+        // before the slot empties: the exit code goes to whichever pane holds the surface
         session.paneOverlaySurface(pane)?.teardown()
-        session.setPaneOverlaySurface(nil, pane: pane)
+        session.setPaneOverlay(nil, pane: pane)
         if let replica = overlay.replica { session.onReplicaOverlayClosed?(replica.job) }
         if let review = overlay.html?.source.reviewID { forgetReview(review, in: session) }
         placeWaitingReviews(of: session)
@@ -771,11 +713,11 @@ extension AppStore {
 
     /// Toggles the scratch terminal — a third, full-overlay login shell. Its surface is created lazily by the
     /// detail pane and, like the split, kept alive when hidden, so a re-show reuses the same shell. Not
-    /// persisted, so no `save()`.
+    /// persisted, so no `save()`. A page row has none.
     /// `emitVisibility: false` is for a teardown-and-respawn whose final shown state equals its initial one,
     /// where a hidden-then-shown pair would break the "real change only" contract of `pane.scratch`.
     public func toggleScratch(_ sessionID: UUID, emitVisibility: Bool = true) {
-        guard let session = session(withID: sessionID) else { return }
+        guard let session = session(withID: sessionID), session.content == .terminal else { return }
         session.scratchActive.toggle()
         if emitVisibility { emitPaneVisibility(.paneScratch, session: session, shown: session.scratchActive) }
         publishPaneLayout(session)

@@ -17,6 +17,9 @@ C-boundary concurrency before changing the bridge.
   name it with its fix as a question, never as out of scope.
   A control that already exists elsewhere in the app (a search bar, a button, a picker) looks and behaves the same
   in the new place: reuse its component, and show the user the rendered result before writing tests.
+- Users must not be surprised: a review, plan or proposal keeps the shipped default and offers new behavior as an
+  option that is off until asked for.
+  A changed default is never the recommended choice; list it last, with what it breaks for existing users.
 - The iPhone app follows the Mac's visual rules: order, icons, labels, colors and status marks.
   A difference needs a reason that comes from iOS or from data the phone is not sent; a phone or sidebar change
   checks the other side.
@@ -29,6 +32,9 @@ C-boundary concurrency before changing the bridge.
   booted simulator, aimed at a throwaway hosted harness with temporary logging.
   A real `UIPanGestureRecognizer` reports zero translation at `.began` (iOS 26.5), so a direction decided there
   must read `velocity(in:)`.
+- In SwiftUI an outer `accessibilityHidden(false)` makes VoiceOver read views hidden inside it, by
+  `accessibilityHidden(true)` or by `opacity(0)`.
+  Put a conditional `accessibilityHidden` on each view that hides, never on a container around hidden ones.
 - A web page's text selection handles are pan gestures on views inside the `WKWebView`.
   A gesture added over a page must not make those wait for it, or a slow handle drag triggers it instead of
   extending the selection; test a slow drag, since a fast one passes.
@@ -67,7 +73,8 @@ C-boundary concurrency before changing the bridge.
   What a mouse-capturing program does with a click is that program's, not agterm's.
 - Text viewers (source, log, diff, markdown) are one viewer with several formats: the same bar, keys and Find, with a
   format's own list (a diff's files, a markdown file's headings) behind the same control.
-  They are part of the terminal, so font size, copy-on-select and colors follow its settings.
+  They are part of the terminal, so copy-on-select and colors follow its settings, and text starts at its size.
+  The font keys then change one size all viewers and reviews share, never the terminal's or a web page's.
   A change to one format is made for, and checked on screen in, every format it applies to.
 - A decline of a feature request that a custom command covers explains the extension model with the request
   as the worked example: README's "bind X yourself", `site/docs.html#extend`, the agent skill, the cookbook.
@@ -103,6 +110,11 @@ C-boundary concurrency before changing the bridge.
   so `NSApp.keyWindow` stays elsewhere and a key-window-gated command such as `insert` refuses
   `window is not the key window`. Bring the running instance forward with the same
   `env -u ... open --env AGTERM_STATE_DIR=...` call on its bundle path.
+  To check `insert` without that, retry it in a loop while a zero-length `app_drag` clicks into the field, which makes
+  the window key for a moment.
+- Showing the quick terminal on a Debug instance (`quick show`) takes the user's keyboard, whatever he is typing in.
+  Ask first and say how long it takes, and never repeat it in a loop.
+  Another window taking the keyboard back in the middle of the check makes it fail with no bug in the code.
 - A fresh isolated state dir reads as a first launch and opens the welcome alert.
   `mkdir -p "$AGTERM_STATE_DIR/windows"` before launching to skip it: `FirstRunWelcome.hasPriorState`
   looks for `settings.json`, `workspaces.json`, or `windows` before the app writes anything.
@@ -144,6 +156,9 @@ C-boundary concurrency before changing the bridge.
 - `scripts/setup.sh` builds pinned libghostty and zmx with Homebrew `zig@0.17` and uses Xcode's
   Metal Toolchain.
   It is idempotent after artifacts exist; `libghostty.md` and `zmx.md` own the pins and patch series.
+- Nothing agterm builds, runs or depends on may come from codeberg.org, not even as a fallback: it is often down.
+  Take the same code from another host, checked by the same hash.
+  Check every move of `GHOSTTY_REV` or `ZMX_REV` with that site blocked, as `libghostty.md` describes.
 - Commands:
   - `scripts/run.sh`: setup, generate, Debug build, launch.
   - `scripts/build.sh`: setup, generate, Release build.
@@ -223,11 +238,11 @@ C-boundary concurrency before changing the bridge.
   `git diff agtermCore/Package.resolved > "$TMPDIR/pkg.diff" && git apply -R "$TMPDIR/pkg.diff"`.
 - An XCUITest or hosted test run that times out at runner init (`Timed out while enabling automation mode`)
   or waits with zero test cases started: see `.claude/rules/ui-tests.md` before retrying or restarting.
-- A TCC-gated tool run from a shell in the live terminal (`screencapture`, XCUITest) can be denied after a
-  deploy replaces the app under a running `agterm-session-host`, even with an existing grant.
-  `codesign -v <pid>` reports the code on disk does not match, and tccd logs
-  `Failed to match existing code requirement`. Check both before calling a permission missing;
-  a Debug instance can capture its own view in-process instead.
+- A TCC-gated tool run from a shell in the live terminal (`screencapture`, XCUITest) can be denied although the grant
+  exists, when the file at its `agterm-session-host`'s path is gone or ad-hoc signed (`windows.md`, Live session host).
+  tccd then logs `proc_pidpath_audittoken() failed` or `Failed to match existing code requirement`; look for them before
+  calling a permission missing. A `codesign -v <pid>` mismatch alone is normal for a host older than the last update.
+  A Debug instance can capture its own view in-process instead.
 - After the helper binary is replaced, nehelper refuses Local Network for about 30 s while it rebuilds its
   UUID cache (`Caching 0 UUID(s)`, then `Caching 1 UUID(s) for com.umputun.agterm`); retry a failed LAN
   probe after that before treating it as a failure.
@@ -325,13 +340,16 @@ function, branch or parameter, or a coverage percentage.
   a caller outside this repo and narrowing it can break that build.
   GitHub code search excludes forks by default; use `fork:true` or inspect a clone before concluding no
   downstream caller exists. The app target has no downstream consumer.
+  Replace a public symbol agterm-linux calls in two steps: add the new one and move our own callers, then remove
+  the old one after agterm-linux has moved to it.
+  Until then a short comment on the old one names agterm-linux.
 - A libdispatch callback closure written inside a `@MainActor` method inherits main-actor isolation, and
   libdispatch running it on another queue aborts under `dispatch_assert_queue`. Declare such closures
   `@Sendable` explicitly (`HookProcessRunner`'s `DispatchIO` cleanup and write handlers).
 - Xcode 26.3 (Swift 6.2.4) can import `Thread`'s block as `@MainActor` when a WebKit block of the same signature is
   used (#1145). Swift 6.3 fixes the import, so CI does not catch it. Give the worker a separate `let` typed
   `@Sendable () -> Void` before passing it to `Thread`. An inline `@Sendable` closure can still inherit the wrong isolation.
-- The session-wide overlay slot holds a caller's program, an HTML page, or a HUD. Raw `overlayActive` answers
+- The session-wide overlay slot holds a caller's program, a session panel, an HTML page, or a HUD. Raw `overlayActive` answers
   only "the slot is occupied"; a layer asking "does a cover own this session's input" reads
   `Session.coverOverlayVisible`, and one asking about the covering terminal surface reads
   `programOverlayVisible`; their `Active` forms answer occupancy, hidden or not. Deck gates, focus routing, zoom, and scratch focus all turn on that distinction,

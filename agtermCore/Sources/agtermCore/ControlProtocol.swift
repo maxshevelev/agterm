@@ -84,6 +84,8 @@ public enum Command: String, Codable, Sendable, CaseIterable {
     case sessionOverlayCopy = "session.overlay.copy"
     case sessionOverlayText = "session.overlay.text"
     case sessionOverlayPage = "session.overlay.page"
+    /// sessionOverlayCall runs a method the page registered; its target is the page's id, never a session.
+    case sessionOverlayCall = "session.overlay.call"
     case sessionOverlayHide = "session.overlay.hide"
     case sessionOverlayShow = "session.overlay.show"
     case sessionOverlayToggle = "session.overlay.toggle"
@@ -91,6 +93,8 @@ public enum Command: String, Codable, Sendable, CaseIterable {
     case sessionOverlaySearch = "session.overlay.search"
     case sessionOverlayChanges = "session.overlay.changes"
     case sessionOverlayFiles = "session.overlay.files"
+    case sessionOverlayOpenFile = "session.overlay.open.file"
+    case sessionOverlayDiff = "session.overlay.diff"
     case sessionOverlayWrap = "session.overlay.wrap"
     case sessionOverlayExpand = "session.overlay.expand"
     case sessionHudOpen = "session.hud.open"
@@ -203,7 +207,8 @@ public enum Command: String, Codable, Sendable, CaseIterable {
     case questionPresence = "question.presence"
     /// insert types text into the focused field of a page or ask the user is looking at, refusing anything else.
     case insert = "insert"
-    /// insertSubmit is `insert` into a page, then Return in the same field; its own command so an older app refuses it.
+    /// insertSubmit is `insert` into a page, then Return in the same field, ⌘↵ in a review's note; its own command so an
+    /// older app refuses it.
     case insertSubmit = "insert.submit"
     case recentList = "recent.list"
     case recentOpen = "recent.open"
@@ -581,6 +586,8 @@ public struct ControlArgs: Codable, Sendable, Equatable {
     public var browse: Bool?
     /// esc is what a `--url` page's unhandled Esc does, `close` or `hide` (`--esc`).
     public var esc: String?
+    /// ctrlTab offers Ctrl-Tab to a `--js` page before the session switcher (`--ctrl-tab`).
+    public var ctrlTab: Bool?
     /// image is the absolute path of the picture `session.overlay.open --image` shows instead of running `command`.
     public var image: String?
     /// markdownFile is the absolute path of the markdown file `session.overlay.open --markdown` renders; its
@@ -590,6 +597,12 @@ public struct ControlArgs: Codable, Sendable, Equatable {
     public var textFile: String?
     /// pdf is the absolute path of the PDF file `session.overlay.open --pdf` shows in WebKit's PDF view.
     public var pdf: String?
+    /// folder is the absolute path of the folder `session.overlay.open --folder` shows as a file tree.
+    public var folder: String?
+    /// session names the session `session.overlay.open --session` shows in a panel, resolved as a target is.
+    public var session: String?
+    /// titleBar draws a bar with the shown session's title and a close button over a `session.overlay.open` session panel.
+    public var titleBar: Bool?
     /// line is the line, from 1, a `textFile` page opens scrolled to and marks.
     public var line: Int?
     /// tail makes a `textFile` page a log page showing its last N lines; followFile makes it follow the file's
@@ -634,6 +647,10 @@ public struct ControlArgs: Codable, Sendable, Equatable {
     public var sessions: [String]?
     /// review holds the arguments of the `review.*` commands.
     public var review: ControlReviewArgs?
+    /// method is the `group.method` a `session.overlay.call` runs.
+    public var method: String?
+    /// params is the JSON object passed to that method, apart from the fields above so none of its keys can route.
+    public var params: ControlJSON?
 
     public init(name: String? = nil, cwd: String? = nil, targets: [String]? = nil,
                 workspace: String? = nil, workspaceName: String? = nil,
@@ -662,14 +679,16 @@ public struct ControlArgs: Codable, Sendable, Equatable {
                 close: Bool? = nil, fontSize: Double? = nil, autoSize: Bool? = nil, mru: Bool? = nil,
                 html: String? = nil, current: Bool? = nil, navigation: Bool? = nil, url: String? = nil,
                 javascript: Bool? = nil, acceptFiles: Bool? = nil, fileDrops: Bool? = nil, value: String? = nil, page: String? = nil, chromeless: Bool? = nil,
-                persistent: Bool? = nil, browse: Bool? = nil, esc: String? = nil, image: String? = nil, markdownFile: String? = nil, textFile: String? = nil, pdf: String? = nil,
+                persistent: Bool? = nil, browse: Bool? = nil, esc: String? = nil, ctrlTab: Bool? = nil,
+                image: String? = nil, markdownFile: String? = nil, textFile: String? = nil, pdf: String? = nil, folder: String? = nil,
                 line: Int? = nil,
                 tail: Int? = nil, followFile: Bool? = nil,
                 cancelButton: String? = nil, input: String? = nil,
                 placeholder: String? = nil, choices: [ControlAskChoice]? = nil, multiple: Bool? = nil,
                 checked: [String]? = nil, other: String? = nil, undoable: Bool? = nil, expectCompanions: [String]? = nil,
                 tint: String? = nil, tintOn: [String]? = nil, recipients: [String]? = nil,
-                identity: String? = nil, ack: Bool? = nil, ids: [String]? = nil, allWindows: Bool? = nil) {
+                identity: String? = nil, ack: Bool? = nil, ids: [String]? = nil, allWindows: Bool? = nil,
+                session: String? = nil, titleBar: Bool? = nil) {
         self.name = name
         self.cwd = cwd
         self.targets = targets
@@ -763,10 +782,14 @@ public struct ControlArgs: Codable, Sendable, Equatable {
         self.persistent = persistent
         self.browse = browse
         self.esc = esc
+        self.ctrlTab = ctrlTab
         self.image = image
         self.markdownFile = markdownFile
         self.textFile = textFile
         self.pdf = pdf
+        self.folder = folder
+        self.session = session
+        self.titleBar = titleBar
         self.line = line
         self.tail = tail
         self.followFile = followFile
@@ -801,10 +824,36 @@ public struct ControlRequest: Codable, Sendable, Equatable {
     public let cmd: Command
     public var target: String?
     public var args: ControlArgs?
+    /// invalidCall is why a decoded `session.overlay.call` is refused. Its target and args are dropped, so no field of
+    /// it can route the request on its way to the dispatcher, which answers it.
+    let invalidCall: PageCallError?
+
+    private enum CodingKeys: String, CodingKey {
+        case cmd, target, args
+    }
 
     public init(cmd: Command, target: String? = nil, args: ControlArgs? = nil) {
         self.cmd = cmd
         self.target = target
         self.args = args
+        invalidCall = nil
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        cmd = try container.decode(Command.self, forKey: .cmd)
+        guard cmd == .sessionOverlayCall else {
+            target = try container.decodeIfPresent(String.self, forKey: .target)
+            args = try container.decodeIfPresent(ControlArgs.self, forKey: .args)
+            invalidCall = nil
+            return
+        }
+        do {
+            (target, args) = try Self.decodeCall(from: decoder)
+            invalidCall = nil
+        } catch {
+            (target, args) = (nil, nil)
+            invalidCall = error
+        }
     }
 }

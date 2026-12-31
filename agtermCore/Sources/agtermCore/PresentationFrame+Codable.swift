@@ -2,8 +2,8 @@ import Foundation
 
 extension PresentationFrame: Codable {
     private enum CodingKeys: String, CodingKey {
-        case kind, gen, rev, hello, snapshot, status, context, info, layout, hud, notify, message, mail, companions, progress, sound, ask, pick, overlay, page, respawn, link,
-             pending, lead, devices, view, held, handback, name, rename, appearance, statusSince
+        case kind, gen, rev, hello, snapshot, status, context, info, layout, hud, notify, message, mail, companions, progress, sound, ask, pick, overlay, panel, page, respawn, link,
+             folder, pending, lead, devices, view, held, handback, name, rename, appearance, statusSince
     }
 
     public init(from decoder: Decoder) throws {
@@ -54,6 +54,9 @@ extension PresentationFrame: Codable {
         case "overlay.close": body = .overlayClose(try container.decode(PresentationOverlayChange.self, forKey: .overlay))
         case "overlay.resize": body = .overlayResize(try container.decode(PresentationOverlayChange.self, forKey: .overlay))
         case "overlay.closed": body = .overlayClosed(try container.decode(PresentationOverlayChange.self, forKey: .overlay))
+        case "overlay.session": body = .panelRequest(try container.decode(PresentationSessionPanel.self, forKey: .panel))
+        case "overlay.session.state": body = .panelState(try container.decode(PresentationPanelUpdate.self, forKey: .panel))
+        case "overlay.session.typed": body = .panelTyped(try container.decode(PresentationPanelTyped.self, forKey: .panel))
         case "page.request": body = .pageRequest(try container.decode(PresentationPage.self, forKey: .page))
         case "page.rejected": body = .pageRejected(try container.decode(PresentationPageChange.self, forKey: .page))
         case "page.close": body = .pageClose(try container.decode(PresentationPageChange.self, forKey: .page))
@@ -64,6 +67,7 @@ extension PresentationFrame: Codable {
         case "pane.respawn": body = .respawn(try container.decode(PresentationRespawns.self, forKey: .respawn))
         case "link.click": body = .linkClick(try container.decode(PresentationLinkClick.self, forKey: .link))
         case "link.refused": body = .linkRefused(try container.decode(PresentationLinkRefusal.self, forKey: .link))
+        case "folder.open": body = .folderOpen(try container.decode(PresentationFolderOpen.self, forKey: .folder))
         case "link.snapshot": body = .linkSnapshot(try container.decode(PresentationLinkSnapshot.self, forKey: .link))
         case "status.clear": body = .statusClear(try container.decode(PresentationStatusClear.self, forKey: .status))
         case "status.seen": body = .statusSeen(try container.decode(PresentationSeen.self, forKey: .status))
@@ -110,6 +114,9 @@ extension PresentationFrame: Codable {
         case .overlayRejected(let change), .overlayClose(let change), .overlayResize(let change),
              .overlayClosed(let change):
             try container.encode(change, forKey: .overlay)
+        case .panelRequest(let panel): try container.encode(panel, forKey: .panel)
+        case .panelState(let update): try container.encode(update, forKey: .panel)
+        case .panelTyped(let typed): try container.encode(typed, forKey: .panel)
         case .pageRequest(let page): try container.encode(page, forKey: .page)
         case .pageRejected(let change), .pageClose(let change), .pageClosed(let change):
             try container.encode(change, forKey: .page)
@@ -119,6 +126,7 @@ extension PresentationFrame: Codable {
         case .respawn(let respawns): try container.encode(respawns, forKey: .respawn)
         case .linkClick(let click): try container.encode(click, forKey: .link)
         case .linkRefused(let refusal): try container.encode(refusal, forKey: .link)
+        case .folderOpen(let open): try container.encode(open, forKey: .folder)
         case .linkSnapshot(let snapshot): try container.encode(snapshot, forKey: .link)
         case .statusClear(let clear): try container.encode(clear, forKey: .status)
         case .statusSeen(let seen): try container.encode(seen, forKey: .status)

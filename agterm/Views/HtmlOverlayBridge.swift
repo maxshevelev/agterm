@@ -90,8 +90,30 @@ enum HtmlOverlayBridge {
         })();
         """
 
+    // Send JSON text so WebKit carries explicit null and deeply nested values just as it does locally.
+    static func emitScript(_ send: String) -> String {
+        """
+        async (event, data) => {
+            if (typeof event !== 'string') throw new TypeError('emit: pass an event name, such as comments.changed');
+            const body = {event};
+            if (data !== undefined) {
+              body.data = JSON.stringify(data);
+              if (body.data === undefined) throw new TypeError('emit: the data is not JSON');
+              if (body.data.length > \(PageEvent.maxBytes)) throw new Error('\(PageEventError.tooLarge.message)');
+            }
+            await \(send);
+        }
+        """
+    }
+
+    static let replicaMembers = """
+        {expose: async () => async () => {}, emit: \(emitScript("request('page.emit', {args: body})"))}
+        """
+
     // the page's own entry point; the second argument is the request envelope, not the arguments themselves
-    static let helperScript = """
+    // `members` is a script expression for an object whose functions join `request`
+    static func helperScript(adding members: String) -> String {
+        """
         (() => {
           const handler = window.webkit.messageHandlers.\(handlerName);
           const request = (cmd, {target, args} = {}) => {
@@ -100,9 +122,10 @@ enum HtmlOverlayBridge {
             if (args !== undefined) body.args = args;
             return handler.postMessage(body);
           };
-          Object.defineProperty(window, 'agterm', {value: Object.freeze({request}), enumerable: false});
+          Object.defineProperty(window, 'agterm', {value: Object.freeze({request, ...\(members)}), enumerable: false});
         })();
         """
+    }
 
     /// reply shapes a response for the page: the result as a JSON object, or the error for a refused request.
     static func reply(_ response: ControlResponse) -> (Any?, String?) {

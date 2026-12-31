@@ -13,7 +13,6 @@ struct AppStoreTreeProjectionTests {
         session.surface = SpySurface(paneToken: "one")
         session.hasSplit = true
         session.isSplit = true
-        session.splitPaneIdentity = UUID()
         session.splitSurface = SpySurface()
         func paneIDs() -> [String: String?] {
             let surfaces = store.controlTree().workspaces[0].sessions[0].surfaces ?? []
@@ -34,7 +33,6 @@ struct AppStoreTreeProjectionTests {
         session.surface = SpySurface(backedByZmx: backed)
         session.hasSplit = true
         session.isSplit = false
-        session.splitPaneIdentity = UUID()
         let node = try #require(store.controlTree().workspaces.first?.sessions.first)
         #expect(node.backedByZmx == backed)
         #expect(node.surfaces?.first { $0.kind == "right" }?.backedByZmx == backed)
@@ -127,6 +125,7 @@ struct AppStoreTreeProjectionTests {
         #expect(!node.acceptFiles)
         #expect(node.hidden == nil)
         #expect(node.clicked == nil)
+        #expect(node.methods == nil)
     }
 
     @Test func aSessionNodeFromAnOlderServerDecodesWithNoHiddenOverlays() throws {

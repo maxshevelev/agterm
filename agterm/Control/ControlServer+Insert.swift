@@ -30,7 +30,7 @@ extension ControlServer {
 
     private enum InsertablePage {
         case web(HtmlOverlayPage)
-        case native(NativeTextPage, NSTextView)
+        case native(any PageFields, NSTextView)
     }
 
     private func insertablePage(_ id: UUID, store: AppStore, windowID: UUID) -> Result<InsertablePage, InsertRefused> {
@@ -52,7 +52,7 @@ extension ControlServer {
         case .failed: return .failure(InsertRefused(OverlayHtmlError.pageFailed(overlay.loadError)))
         }
         // a native page takes text only in its own Find or file filter, or a review's note, never in the read-only text
-        if let page = HtmlOverlayRegistry.shared.existing(id) as? NativeTextPage {
+        if let page = HtmlOverlayRegistry.shared.existing(id) as? any PageFields {
             guard page.view.window === key, page.holdsFocus else { return .failure(InsertRefused(InsertRefusal.noFocus)) }
             guard let editor = key.firstResponder as? NSTextView, page.holdsField(editor) else {
                 return .failure(InsertRefused(InsertRefusal.noField))
@@ -73,7 +73,8 @@ extension ControlServer {
         case .failure(let refusal): return Self.refused(refusal.message)
         case .success(.native(let native, let editor)):
             let inserted = Self.insert(text, into: editor, of: native)
-            return submit && inserted.ok ? Self.pressReturn(in: editor.window) : inserted
+            guard submit, inserted.ok else { return inserted }
+            return Self.pressReturn(in: editor.window, modifiers: native.isNoteEditor(editor) ? .command : [])
         case .success(.web(let found)): page = found
         }
         let token = UUID().uuidString
@@ -92,7 +93,8 @@ extension ControlServer {
         guard await page.verifyInsert(token: token) else { return InsertOutcome.unconfirmedResponse }
         guard submit else { return ControlResponse(ok: true) }
         if let refusal = refusal(for: page, id, store: store, windowID: windowID) { return InsertOutcome.unsubmittedResponse(refusal) }
-        return Self.pressReturn(in: page.webView.window)
+        // a web review's other field, its list's filter, takes ⌘↵ as Return
+        return Self.pressReturn(in: page.webView.window, modifiers: page.reviewPage == nil ? [] : .command)
     }
 
     // checked again after every wait on the page, which gives the user time to switch away
@@ -104,17 +106,21 @@ extension ControlServer {
         }
     }
 
-    /// pressReturn presses Return in the field holding `window`'s keys. Nothing is read back: the page may close or
-    /// navigate on it.
-    static func pressReturn(in window: NSWindow?) -> ControlResponse {
+    /// pressReturn presses Return in the field holding `window`'s keys, with ⌘ in a review's note, where Return alone adds
+    /// a line. Nothing is read back: the page may close or navigate on it.
+    static func pressReturn(in window: NSWindow?, modifiers: NSEvent.ModifierFlags = []) -> ControlResponse {
         let events = [NSEvent.EventType.keyDown, .keyUp].compactMap {
-            NSEvent.keyEvent(with: $0, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            NSEvent.keyEvent(with: $0, location: .zero, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
                              windowNumber: window?.windowNumber ?? 0, context: nil, characters: "\r",
                              charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)
         }
         guard let window, events.count == 2 else { return InsertOutcome.unsubmittedResponse("no key event") }
-        // through the window, since the file filter's `onKeyPress` never sees a key handed to its editor
-        events.forEach(window.sendEvent)
+        for event in events {
+            // an editor takes ⌘↵ only as a key equivalent, which NSApplication offers before the window sends the key
+            if event.type == .keyDown, modifiers.contains(.command), window.performKeyEquivalent(with: event) { continue }
+            // through the window, since the file filter's `onKeyPress` never sees a key handed to its editor
+            window.sendEvent(event)
+        }
         return ControlResponse(ok: true)
     }
 
@@ -149,7 +155,7 @@ extension ControlServer {
 
     // the page's fields take one line within `TextSearch.maxQuery` UTF-16 units, as the web page's Find does; a review's
     // note takes what its editor does
-    static func insert(_ text: String, into editor: NSTextView, of page: NativeTextPage) -> ControlResponse {
+    static func insert(_ text: String, into editor: NSTextView, of page: any PageFields) -> ControlResponse {
         let isNote = page.isNoteEditor(editor)
         if !isNote, AskInputForm.hasForbiddenControls(text, mode: .line) {
             return refused(text.contains(where: \.isNewline) ? InsertRefusal.oneLine : InsertRefusal.controlCharacters)

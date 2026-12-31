@@ -17,6 +17,9 @@ paths:
   refuse `run`, `tail` and `write`; against a later one it must use them. A release predating `0008` keeps the reconnect
   a follower, so the reclaim check fails and the screen check reads the old leader's grid with the expected
   output; every other check is the upgrade verdict.
+- `0016` keeps zmx's packages off codeberg.org; `libghostty.md` says how to check it after moving `ZMX_REV`.
+  `ziglang/translate-c` on GitHub is archived and the pinned commit is newer, so GitHub can stop serving it.
+  The build then fails and needs another copy with the same hash.
 - A change to the attach replay is compared with the previous serializer on thousands of random screens, before review:
   include erases, autowrap toggles, wide characters and emoji, and clients that cluster graphemes (mode 2027) or
   have another width.

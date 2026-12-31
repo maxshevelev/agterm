@@ -79,9 +79,10 @@ public struct HtmlBridgeError: Error, Equatable, Sendable {
 public enum HtmlBridge {
     // streams and post-reply work need more than one request and reply; the page read would let a file page shown
     // on another Mac read a page rendered here with this Mac's logins; insert would let a page type into another editor
+    // a page call would let one page run another page's code
     // action.run acts on the Mac's current selection even when the page belongs to another session
     private static let refused: Set<Command> = [.actionRun, .zmxPresent, .catalogSubscribe, .sessionOverlayJobRun, .sessionOverlayPageServe, .zmxReset,
-                                                .sessionCompanionPageAttach, .sidebarPanelAttach, .sessionOverlayPage, .insert, .insertSubmit,
+                                                .sessionCompanionPageAttach, .sidebarPanelAttach, .sessionOverlayPage, .sessionOverlayCall, .insert, .insertSubmit,
                                                 .reviewOpen, .reviewShow, .reviewNote, .reviewAnswer, .reviewSubmit, .reviewCancel, .reviewResult,
                                                 .reviewMove, .reviewLater]
     // commands that cannot default to the page's session
@@ -94,7 +95,8 @@ public enum HtmlBridge {
                                                    .sessionOverlayNavigate, .sessionOverlaySubmit,
                                                    .sessionOverlayHide, .sessionOverlayShow, .sessionOverlayToggle,
                                                    .sessionOverlayFollow, .sessionOverlaySearch, .sessionOverlayChanges,
-                                                   .sessionOverlayFiles, .sessionOverlayWrap, .sessionOverlayExpand]
+                                                   .sessionOverlayFiles, .sessionOverlayOpenFile, .sessionOverlayDiff, .sessionOverlayWrap,
+                                                   .sessionOverlayExpand]
     // these read `args.targets` in place of `target`
     private static let batched: Set<Command> = [.sessionClose, .sessionTerminate, .sessionMove, .sessionDetach]
     // these take their window only as `args.window`
@@ -151,6 +153,8 @@ public enum HtmlBridge {
             return .failure(HtmlBridgeError(message: ControlWire.invalidRequestMessage(error)))
         }
         guard !refused.contains(decoded.cmd) else { return .failure(.unsupported(decoded.cmd.rawValue)) }
+        // listing a repository runs git, which can run a program the repository names
+        guard decoded.args?.folder == nil, decoded.args?.review?.open?.kind != .folder else { return .failure(HtmlBridgeError(message: "a page cannot open a folder")) }
         return .success(decoded)
     }
 
@@ -218,7 +222,7 @@ public enum HtmlBridge {
             guard request.target != nil || (batched.contains(request.cmd) && !targets.isEmpty) else { return false }
         }
         let named = targets + (args.recipients ?? []) + (args.sessions ?? [])
-            + [request.target, args.parent, args.after, args.before, args.identity].compactMap { $0 }
+            + [request.target, args.session, args.parent, args.after, args.before, args.identity].compactMap { $0 }
         return named.allSatisfy(isNamed)
     }
 

@@ -27,6 +27,9 @@ public enum HtmlSource: Equatable, Sendable {
     /// pdf is a PDF file shown by WebKit's PDF view, its checked bytes served to that page alone: no file grant,
     /// theme or bridge.
     case pdf(path: String)
+    /// files is a folder's tree beside the file picked in it, each drawn by that file's own viewer: only files under
+    /// `root` are read.
+    case files(root: String)
     /// unreadable is a saved page row whose descriptor this build cannot use: it loads nothing and shows `reason`
     /// as its failed state, so the row stays a page instead of restoring as a terminal.
     case unreadable(reason: String)
@@ -49,6 +52,7 @@ public enum HtmlSource: Equatable, Sendable {
         case .text: return .text
         case .document: return .document
         case .pdf: return .pdf
+        case .files: return .files
         case .unreadable: return .unreadable
         case .review: return .review
         case .replica(_, let content):
@@ -70,6 +74,15 @@ public enum HtmlSource: Equatable, Sendable {
         case .text, .diff: return .text
         case .markdown: return .markdown
         case .html: return .review
+        case .folder: return .files
+        }
+    }
+
+    /// folderRoot is the folder a Files page or a folder review opens with, nil for any other page.
+    public var folderRoot: String? {
+        switch self {
+        case .files(let root), .review(_, _, .folder(let root)): return root
+        default: return nil
         }
     }
 
@@ -109,6 +122,26 @@ public enum HtmlSource: Equatable, Sendable {
     public var textPath: String? {
         if case .text(let path, _) = self { return path }
         return nil
+    }
+
+    /// viewing is how the file at `path` is shown, by its extension: anything but a picture, a PDF or markdown is read as text.
+    public static func viewing(_ path: String) -> HtmlSource {
+        let type = URL(fileURLWithPath: path).pathExtension.lowercased()
+        if LinkPolicy.imageExtensions.contains(type) { return .image(path: path) }
+        if LinkPolicy.markdownExtensions.contains(type) { return .markdown(path: path) }
+        return PdfPage.extensions.contains(type) ? .pdf(path: path) : .text(path: path, line: nil)
+    }
+
+    /// replicated is the same file on the machine a Files page's folder is on; nil for a page no file has. A picture's size
+    /// is only for sizing a panel, which a picked one never does.
+    public var replicated: HtmlSource? {
+        switch self {
+        case .text(let path, let line): .replica(path: path, content: .text(line: line))
+        case .markdown(let path): .replica(path: path, content: .markdown)
+        case .image(let path): .replica(path: path, content: .image(width: 0, height: 0))
+        case .pdf(let path): .replica(path: path, content: .pdf)
+        default: nil
+        }
     }
 
     /// webURL parses `--url`: an absolute http or https URL with a host, nil for anything else.
@@ -164,10 +197,14 @@ public enum ReplicaContent: Equatable, Sendable {
 
 /// HtmlPageKind is what a page shows, independent of which Mac read its file.
 public enum HtmlPageKind: Equatable, Sendable {
-    case file, url, image, markdown, text, document, pdf, unreadable, review
+    case file, url, image, markdown, text, document, pdf, files, unreadable, review
 
     /// isViewer says whether the page is a file agterm draws itself.
-    public var isViewer: Bool { [.text, .markdown, .image, .pdf].contains(self) }
+    public var isViewer: Bool { [.text, .markdown, .image, .pdf, .files].contains(self) }
+
+    /// isText says whether the page takes the viewers' text size: a text or markdown file, any review, or a Files page
+    /// with no file picked.
+    public var isText: Bool { [.text, .markdown, .review, .files].contains(self) }
 }
 
 /// PageEscape is what an Esc a URL page leaves unhandled does to it (`--esc`).
@@ -280,7 +317,7 @@ public struct TextSearch: Equatable, Sendable {
     }
 }
 
-/// HtmlZoom is the page-zoom ladder the font-size commands walk on an HTML page, one factor for every page.
+/// HtmlZoom is the ladder the font-size commands walk on a page, for the viewers' factor and the web pages' alike.
 public enum HtmlZoom {
     static let steps: [Double] = [0.5, 0.75, 0.85, 1, 1.15, 1.25, 1.5, 1.75, 2, 2.5, 3]
     static let smallest = 0.5, largest = 3.0
@@ -304,7 +341,7 @@ public enum HtmlZoom {
 }
 
 /// HtmlOverlay is a page occupying an overlay slot (`session.overlay.open --html` or `--url`) in place of a
-/// program. `id` travels with the value, so a pane swap or promotion moves the page and the app's web view
+/// program, or a page row's own content. `id` travels with the value, so a pane swap or promotion moves the page and the app's web view
 /// follows it; every adapter callback addresses the page by that id.
 public struct HtmlOverlay: Equatable, Sendable {
     /// stripHeight is the identity strip's height in points; chromeHeight adds the rule under it.
@@ -313,6 +350,28 @@ public struct HtmlOverlay: Equatable, Sendable {
 
     public let id: UUID
     public let source: HtmlSource
+    /// picked is the file a Files page shows beside its tree, nil with none picked and on any other page.
+    public internal(set) var picked: HtmlSource?
+    /// showsChanges is true while the picked file's changes are shown in place of its content.
+    public internal(set) var showsChanges = false
+    /// folder is the root of the Files page a picked file is shown in, which bounds the pictures it may read.
+    public internal(set) var folder: String?
+    /// openedFolder is the folder a Files page opens in its tree, relative to the root.
+    public var openedFolder: String?
+    /// folderState is what a Files page shows, nil until its folder was read.
+    public var folderState: FolderState?
+    /// folderChange is what the user changed that the machine with the folder is still to be told.
+    public var folderChange: FilePlaces.Change?
+    /// folderPlace is where the changes reported from another screen are remembered.
+    var folderPlace: FolderPlace?
+    /// filesRoot is the folder a Files page shows now, nil on any other page.
+    public var filesRoot: String? {
+        source.folderRoot.map { folderState?.root ?? $0 }
+    }
+    /// shown is the file the page's keys, search and text size act on: the picked one of a Files page.
+    public var shown: HtmlSource { picked ?? source }
+    /// isDiff says whether the page steps through changes: a patch, or a picked file's own.
+    var isDiff: Bool { showsChanges || shown.isDiff }
     /// navigation adds history, reload, browser and source-sharing buttons to the identity strip.
     public internal(set) var navigation: Bool
     /// javascript lets the page run its own scripts; agterm's theme script runs either way.
@@ -331,11 +390,20 @@ public struct HtmlOverlay: Equatable, Sendable {
     public let browse: Bool
     /// esc is what a URL page's unhandled Esc does, nil leaving Esc to the page.
     public let esc: PageEscape?
+    /// ctrlTab offers Ctrl-Tab to the page first; a press it leaves unhandled opens the session switcher.
+    public let ctrlTab: Bool
     /// clicked marks a page a terminal click opened, which `AppStore.releaseHiddenClickedPage` lets a later click
     /// replace. Local: presentation frames do not carry it.
     public let clicked: Bool
     /// replicaOf is the page id on the Mac that opened the page, set only on a page shown here for it.
     public let replicaOf: UUID?
+
+    /// Whether this host can handle calls and record events for the page.
+    public var supportsPageCallsAndEvents: Bool {
+        guard case .file = source else { return false }
+        return javascript && replicaOf == nil
+    }
+
     /// markdownLinks is what a markdown page may follow links within, set only with navigation.
     public internal(set) var markdownLinks: MarkdownLinkGrant?
     /// textLog makes a text page a log page; logState is that page's live state, set exactly when textLog is.
@@ -382,14 +450,15 @@ public struct HtmlOverlay: Equatable, Sendable {
 
     public init(pageRow source: HtmlSource, options: ControlSessionOverlayOpenOptions) {
         self.init(source: source, navigation: options.navigation, javascript: options.javascript, acceptFiles: options.acceptFiles,
-                  chromeless: options.chromeless, persistent: options.persistent, browse: options.browse,
+                  chromeless: options.chromeless, persistent: options.persistent, browse: options.browse, ctrlTab: options.ctrlTab,
                   markdownLinks: options.markdownLinks)
     }
 
     /// init drops navigation from a markdown page without `markdownLinks`, so its strip never offers Back and
     /// Forward its links cannot use.
     public init(source: HtmlSource, navigation: Bool = false, javascript: Bool = false, acceptFiles: Bool = false, fileDrops: Bool = false,
-                chromeless: Bool = false, persistent: Bool = false, browse: Bool = false, esc: PageEscape? = nil, clicked: Bool = false,
+                chromeless: Bool = false, persistent: Bool = false, browse: Bool = false, esc: PageEscape? = nil, ctrlTab: Bool = false,
+                clicked: Bool = false,
                 id: UUID = UUID(), replicaOf: UUID? = nil, textLog: TextLog? = nil, markdownLinks: MarkdownLinkGrant? = nil,
                 imagePixels: ImagePixels? = nil) {
         self.id = id
@@ -409,6 +478,7 @@ public struct HtmlOverlay: Equatable, Sendable {
         self.persistent = persistent
         self.browse = browse
         self.esc = esc
+        self.ctrlTab = ctrlTab && javascript
         textExpand = isTable
         textWrap = source.reviewID != nil
     }
@@ -435,6 +505,17 @@ public struct HtmlOverlay: Equatable, Sendable {
         textChanges = text.changes
         textFiles = text.files
         return before != (logState?.following, textSearch?.query, textWrap, textExpand)
+    }
+
+    /// mirror takes what the presenting screen's Files page shows, then its file's own state; true when either changed.
+    mutating func mirror(_ folder: FolderState, _ text: PresentationTextState?) -> Bool {
+        let changed = folder != folderState
+        folderState = folder
+        pick(folder.shown.map {
+            let file = folder.root + "/" + $0
+            return folder.showsChanges ? .text(path: file, line: nil) : .viewing(file)
+        }, changes: folder.showsChanges)
+        return text.map { mirror($0) } == true || changed
     }
 
     /// dropViewerReports marks a markdown page or a review whose presenter reports no text state, so read-back never keeps
@@ -503,6 +584,7 @@ extension HtmlOverlay {
         case .markdown(let path): return URL(fileURLWithPath: current?.page ?? path).lastPathComponent
         case .image(let path), .text(let path, _), .document(let path), .pdf(let path):
             return URL(fileURLWithPath: path).lastPathComponent
+        case .files(let root): return FileTree.shown(URL(fileURLWithPath: filesRoot ?? root).lastPathComponent)
         case .unreadable: return "unreadable page"
         case .review(_, let title, _): return title
         case .url(let url):
@@ -543,34 +625,42 @@ public enum HtmlNavigation: String, CaseIterable, Sendable {
     case back, forward, browser, finder
 }
 
-/// HtmlOverlayTheme is the terminal theme as a page sees it. Every page gets it as custom properties
-/// (`--agterm-background`, `--agterm-foreground`, `--agterm-color-0` to `15`) that apply nothing until the page
-/// uses them; a themed page, one agterm shows from a file, also gets the scheme and text color as its default
-/// look. All of it sits at zero specificity. A file page's background is painted behind its transparent web view
+/// HtmlOverlayTheme is the terminal theme as a page sees it. Every page gets it as `--agterm-*` custom properties
+/// that apply nothing until the page uses them; a themed page, one agterm shows from a file, also gets the scheme
+/// and text color as its default look. All of it sits at zero specificity. A file page's background is painted behind its transparent web view
 /// instead of set in CSS, because a CSS background on `html` would stop an authored `body` background filling
 /// the canvas.
 public struct HtmlOverlayTheme: Equatable, Sendable {
     public let background: String
     public let foreground: String
+    /// sidebarBackground is the sidebar's own color, which a page's own background leaves as it is.
+    public let sidebarBackground: String
     public let dark: Bool
     /// palette holds the 16 ANSI colors by slot, an invalid entry kept empty so the others keep their index;
     /// empty when the theme did not supply exactly 16.
     public let palette: [String]
 
     /// init takes `#rrggbb` colors; anything else falls back to a plain dark or light pair, since the values
-    /// end up inside a stylesheet.
-    public init(background: String, foreground: String, dark: Bool, palette: [String] = []) {
+    /// end up inside a stylesheet. Without a valid `sidebarBackground` the sidebar's color is the background.
+    public init(background: String, foreground: String, sidebarBackground: String? = nil, dark: Bool, palette: [String] = []) {
         let valid = WatermarkConfig.isValidColorHex(background) && WatermarkConfig.isValidColorHex(foreground)
         self.background = valid ? background : (dark ? "#1e1e1e" : "#ffffff")
         self.foreground = valid ? foreground : (dark ? "#d4d4d4" : "#1e1e1e")
+        self.sidebarBackground = sidebarBackground.flatMap { WatermarkConfig.isValidColorHex($0) ? $0 : nil } ?? self.background
         self.dark = dark
         self.palette = palette.count == 16 ? palette.map { WatermarkConfig.isValidColorHex($0) ? $0 : "" } : []
+    }
+
+    /// hasSameTerminalColors ignores the sidebar's color, so a changed tint keeps what the user typed or selected.
+    public func hasSameTerminalColors(as other: Self) -> Bool {
+        background == other.background && foreground == other.foreground && dark == other.dark && palette == other.palette
     }
 
     public func stylesheet(themed: Bool) -> String {
         let look = themed ? "color-scheme: \(dark ? "dark" : "light"); color: \(foreground); " : ""
         let slots = palette.enumerated().compactMap { $1.isEmpty ? nil : "--agterm-color-\($0): \($1); " }.joined()
-        return ":where(html) { \(look)--agterm-background: \(background); --agterm-foreground: \(foreground); \(slots)}"
+        return ":where(html) { \(look)--agterm-background: \(background); --agterm-foreground: \(foreground); "
+            + "--agterm-sidebar-background: \(sidebarBackground); \(slots)}"
     }
 
     /// script prepends the stylesheet as element `agterm-theme`; it runs at document start, before the page's
@@ -652,7 +742,7 @@ public enum HtmlNavigationPolicy {
             let own = action.url.host?.lowercased() == overlay.id.uuidString.lowercased()
             let load = scheme == HtmlSource.replicaScheme && own && action.url.path.hasPrefix("/pdf/")
             return load && action.target == .mainFrame && !action.userActivated ? .allow : .cancel
-        case .replica(_, .text), .text, .unreadable, .review:
+        case .replica(_, .text), .text, .files, .unreadable, .review:
             return .cancel
         case .url(let original):
             guard web else { return .cancel }

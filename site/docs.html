@@ -28,7 +28,7 @@
     <meta name="theme-color" content="#242e55" />
     <link rel="preload" href="/assets/fonts/fraunces-latin.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="preload" href="/assets/fonts/dm-sans-latin.woff2" as="font" type="font/woff2" crossorigin />
-    <link rel="stylesheet" href="/style.css?v=8" />
+    <link rel="stylesheet" href="/style.css?v=9" />
   </head>
   <body>
 
@@ -73,6 +73,7 @@
             <strong class="doc-group">Concepts</strong>
             <a href="#workspaces">Workspaces &amp; sessions</a>
             <a href="#terminals">Terminals</a>
+            <a href="#files">Files</a>
             <a href="#reviews">Reviews</a>
             <a href="#navigation">Navigation</a>
             <a href="#windows">Windows</a>
@@ -196,7 +197,7 @@
 <li><code>agtermctl update check</code> checks from a script with no alert of its own and opens the update window only when there is something to install; <code>agtermctl version</code> shows whether checks are automatic and when the last one ran.</li>
 </ul>
 <h3 id="install-help">Optional Help-menu installers</h3>
-<p>None is needed to use agterm as a terminal; each connects it to a wider workflow, and you can run any of them later. The first launch on a Mac points them out in a welcome dialog that offers the skill and the status hooks and never appears again.</p>
+<p>None is needed to use agterm as a terminal; each connects it to a wider workflow, and you can run any of them later. The first launch on a Mac points out the first three in a welcome dialog that offers the skill and the status hooks and never appears again.</p>
 <table>
 <colgroup>
 <col style="width: 50%" />
@@ -220,6 +221,10 @@
 <tr>
 <td><strong>Install Agent Skill…</strong></td>
 <td>teaches Claude Code or Codex to drive agterm through <code>agtermctl</code>, so an agent in a session can build its own layout, run overlays and manage windows without you explaining the API. It also knows the <a href="https://github.com/umputun/agterm/tree/master/cookbook">cookbook</a>: ask it to list the recipes, set one up, or read one for reference. It needs the command-line tool</td>
+</tr>
+<tr>
+<td><strong>Install Hub…</strong></td>
+<td>installs <a href="https://github.com/umputun/agterm-hub">agterm-hub</a>, a page that gives work to Claude Code sessions and shows what each of them does, asks and has done, and opens it in this window as a session of its own. Select a session of this Mac first. Homebrew installs it when you have it; otherwise agterm downloads the latest release from GitHub, checks it against the release's checksum and puts it in <code>~/.local/bin</code>, with no administrator password. The page then shows what is missing and what its setup would change, and changes none of your settings until you press the button there. Once it is installed, the item only opens it. New versions are offered on the page itself</td>
 </tr>
 </tbody>
 </table>
@@ -528,7 +533,7 @@ A usage page in the sidebar panel; its header folds the panel, and the Refresh b
 <p>A split is one session with two terminals, sharing one sidebar row.</p>
 <ul>
 <li>⌘D splits side by side, ⌘⇧D top and bottom. The other shortcut turns a shown split to its axis; the current one hides the split without closing the second shell.</li>
-<li>⌥⌘← and Ctrl-1 focus the left or top pane, ⌥⌘→ and Ctrl-2 the right or bottom one. On a hidden split they swap which pane is shown. <code>agtermctl session focus</code> with no pane switches to the other one.</li>
+<li>⌥⌘← and Ctrl-1 focus the left or top pane, ⌥⌘→ and Ctrl-2 the right or bottom one. On a hidden split they swap which pane is shown. While the quick terminal has the keyboard they do nothing. <code>agtermctl session focus</code> with no pane switches to the other one.</li>
 <li>The divider follows the axis and remembers its position. Drag it to resize, double-click it for an even split.</li>
 <li><strong>Close Split</strong> in the action palette ends the second pane, whatever it is running.</li>
 <li>When the first pane's shell exits, the second pane takes its place and the session stays. In Live mode that includes a split still hidden since a relaunch, while its program runs.</li>
@@ -575,7 +580,8 @@ A usage page in the sidebar panel; its header folds the panel, and the Refresh b
 <li>⌘R reloads the page in front of you, with or without <code>--navigation</code>, as View ▸ Reload Page does; <code>reload_page</code> rebinds it. With no page in front, ⌘R keeps its usual behavior. An open palette blocks page reload by shortcut.</li>
 <li><code>--chromeless</code> drops the strip from a file page, so a dashboard fills its session or pane like a native view. A web page may drop it too when served from <code>127.0.0.1</code>, <code>::1</code> or <code>localhost</code>, and then loads frames from its own site only.</li>
 <li>With <code>--url</code>, <code>--esc close</code> makes Esc close the page and <code>--esc hide</code> makes it hide the page. A pane page hides alone, and <code>agtermctl session overlay show --pane left|right</code> brings it back; a page over the whole session hides with all the session's program and page overlays, and ⇧⌘J brings them back. The site gets Esc first and keeps it by calling <code>preventDefault()</code>. Closing a dialog without cancelling the key can dismiss the overlay too. The iPhone ignores <code>--esc</code>.</li>
-<li>⌘+, ⌘− and ⌘0 zoom the page, and every later page opens at that zoom.</li>
+<li>With <code>--js --ctrl-tab</code>, a page can use Ctrl-Tab for its own tabs. The page gets Ctrl-Tab and Ctrl-Shift-Tab first while it has the keyboard, and keeps a press by calling <code>preventDefault()</code>. A press it leaves unused switches sessions as usual. In a terminal, on any other page and under an open palette, Ctrl-Tab still switches sessions. The iPhone ignores <code>--ctrl-tab</code>.</li>
+<li>⌘+, ⌘− and ⌘0 zoom the page, and every later page opens at that zoom. Text and markdown files and reviews keep <a href="#links-files">a text size of their own</a>.</li>
 <li>A web page over plain http loads only from a local address: <code>localhost</code>, a name under it such as <code>app.localhost</code>, another name without a dot, a <code>.local</code> name, or a loopback, private or link-local IP address. Names like <code>app.localhost</code> work by themselves on macOS 26 and later; on macOS 14 and 15 your DNS or <code>/etc/hosts</code> must know them.</li>
 <li>A page runs none of its own JavaScript unless opened with <code>--js</code>; one that does can close its overlay with <code>window.close()</code>.</li>
 <li>A file page opened with <code>--js --accept-files</code> gets the paths of files dropped or pasted on it, never their contents (<a href="#page-bridge-files">files on a page</a>).</li>
@@ -616,26 +622,86 @@ agtermctl dashboard --mru --font-size 11     # a fixed cell font size; --auto-si
 <p>The <code>:left</code>/<code>:right</code> form is what <code>tree --json</code> reports in <code>dashboardMembers</code>.</p>
 </section>
 
+          <!-- FILES -->
+          <section id="files">
+<h2>Files</h2>
+<p>The Files page shows a folder as a tree with the picked file beside it, drawn as in the <a href="#links-files">file viewer</a>. Use it to look around a repository, or to see what an agent changed in it. It only reads: nothing in it renames, edits or deletes a file.</p>
+<p><strong>File ▸ Files</strong> and <strong>Files</strong> in the command palette open it for the pane you are in. The action is <code>open_files</code> and has no key of its own until you give it one:</p>
+<pre><code>map cmd+shift+o open_files</code></pre>
+<p>A script or an agent opens any folder:</p>
+<pre class="bash"><code>agtermctl session overlay open --folder ~/src/myproject</code></pre>
+<figure>
+<a href="/assets/screenshot-files.webp" title="Enlarge"><img src="/assets/screenshot-files.webp" alt="The agterm repository as a tree, an M beside the changed LinkOpener.swift, and that file in color on the right" width="1187" height="696" loading="lazy"></a>
+<figcaption>A repository on the Files page. The M marks a file changed since the main branch.</figcaption>
+</figure>
+<h3 id="files-folder">Which folder it opens</h3>
+<ul>
+<li>The action opens the whole checkout your pane is in, with your current folder open in the tree. Outside git it opens the current folder.</li>
+<li>When the program in the pane, such as an agent, works in another linked worktree of the same repository, the action opens that worktree. A program working in the main checkout changes nothing.</li>
+<li><code>--folder DIR</code> opens exactly <code>DIR</code>, a worktree or the main checkout, whichever you name.</li>
+<li>Your home folder and <code>/</code> are refused.</li>
+</ul>
+<p>When a whole checkout is open and the repository has several worktrees, the branch name in the bar is a menu that switches between them. A review stays in its folder. Right-click a folder and pick <strong>Show Only This Folder</strong> to see that part alone.</p>
+<p>agterm remembers the open folders, the selected row and whether ignored files show of each repository, for all its worktrees together, and the width you drag the line to.</p>
+<h3 id="files-tree">The tree</h3>
+<p>Folders come first. In a git repository a letter marks what changed: <strong>M</strong> modified, <strong>A</strong> added, <strong>U</strong> untracked, <strong>R</strong> renamed, <strong>D</strong> deleted, <strong>!</strong> in a merge conflict, and a dot marks a folder with changes inside. "Changed" means since the branch left the main one, with uncommitted work included. When agterm cannot tell which branch is the main one, from <code>origin</code>, it means since the last commit.</p>
+<p>Files git ignores are hidden until you press <code>.</code> or pick <strong>Show Ignored Files</strong>. A submodule is one entry that does not open. The tree and the shown file follow changes on disk.</p>
+<table>
+<thead>
+<tr><th>Key</th><th>What it does</th></tr>
+</thead>
+<tbody>
+<tr><td>↓ ↑ or <code>j</code> <code>k</code></td><td>next and previous row; a file shows as you reach it</td></tr>
+<tr><td>→ ← or <code>l</code> <code>h</code></td><td>open and close a folder</td></tr>
+<tr><td>Tab, Return</td><td>to the file; Tab comes back to the tree</td></tr>
+<tr><td><code>/</code>, ⌘F</td><td>filter by name; Esc clears the filter</td></tr>
+<tr><td><code>d</code></td><td>the changes of the shown file, or the file again; it works in the file too</td></tr>
+<tr><td><code>.</code></td><td>show or hide the files git ignores</td></tr>
+<tr><td>Esc</td><td>close what is open inside the page first, then the page</td></tr>
+</tbody>
+</table>
+<p>With the keyboard in the file, all keys of the file viewer work, Find included.</p>
+<h3 id="files-diff">What changed in a file</h3>
+<p><strong>Diff</strong> in the bar shows the changes of the shown file in place, and the bar says what they are compared with, such as <em>since master</em>. The arrows, <code>]</code> and <code>[</code> step through the changes. The switch stays on as you pick other files, so you can walk through a branch file by file. To comment on a diff, use a <a href="#reviews">review</a>.</p>
+<figure>
+<a href="/assets/docs-files-diff.webp" title="Enlarge"><img src="/assets/docs-files-diff.webp" alt="The same page with Diff on: removed lines in red and added lines in green, the second of four changes" width="1187" height="696" loading="lazy"></a>
+<figcaption>The changes of the shown file, compared with master. The tree stays as it was.</figcaption>
+</figure>
+<h3 id="files-limits">What it cannot show</h3>
+<ul>
+<li>A binary file, a file over the viewer's size limit and one you may not read show a line saying so.</li>
+<li>Nothing outside the folder is shown: a link that leads out of it does not open, and neither does the <code>.git</code> folder.</li>
+<li>Outside git, the filter looks through the first 20,000 entries and says when it stopped.</li>
+<li>Marks need git. On a Mac without the command line tools the folder shows without them, and says so.</li>
+</ul>
+<p>A script can pick a file and switch to its changes, and read back what is shown (<a href="/commands#overlay">command reference</a>):</p>
+<pre class="bash"><code>agtermctl session overlay open-file site/docs.html
+agtermctl session overlay diff on
+agtermctl session overlay changes --next</code></pre>
+          </section>
+
           <!-- REVIEWS -->
           <section id="reviews">
 <h2>Reviews</h2>
-<p>A review shows you a document or a diff to read and comment on. You write notes on its lines, answer the questions pinned to them, and press Submit; your notes and answers go back to the agent or script that opened it. While it waits, the session is marked blocked, as for any question.</p>
+<p>A review shows you a document, a diff or a folder of files to read and comment on. You write notes on its lines, answer the questions pinned to them, and press Submit; your notes and answers go back to the agent or script that opened it. While it waits, the session is marked blocked, as for any question.</p>
 <p>An agent opens one with <code>agtermctl review open</code> (<a href="#agtermctl-review">agtermctl reference</a>). You can open one yourself the same way:</p>
 <pre class="bash"><code>agtermctl review open plan.md
-agtermctl review open --diff HEAD~1</code></pre>
+agtermctl review open --diff HEAD~1
+agtermctl review open --folder .</code></pre>
 <figure>
 <a href="/assets/docs-review-plan.webp" title="Enlarge"><img src="/assets/docs-review-plan.webp" alt="A markdown plan with a note under one line and a question with two choices under another" width="1187" height="696" loading="lazy"></a>
 <figcaption>A note of yours is yellow, a question of the agent red.</figcaption>
 </figure>
 <h3 id="reviews-show">What a review can show</h3>
 <ul>
-<li>A markdown, source or text file, drawn as in the <a href="#links-files">file viewer</a>, with the same Find, contents, wrap and text size.</li>
+<li>A markdown, source or text file, drawn as in the <a href="#links-files">file viewer</a>, with the same Find, contents, wrap and text size, which ⌘+, ⌘− and ⌘0 change for both.</li>
 <li>A diff, one file at a time beside the list of its files, with the old and new line numbers and the changed words marked. In a narrow pane the list is behind the file button in the bar. The review shows whole files; <code>v</code> leaves only the changes with three lines around each, and every line with a note or a card. A very large diff has only the changes.</li>
 <li>An HTML page as it renders, with <code>--render</code>. Its scripts do not run and it loads nothing over the network, so a page that needs either looks unfinished.</li>
+<li>A folder, as in the <a href="#files">Files page</a>, with notes and questions on any of its files (<a href="#reviews-folder">below</a>).</li>
 </ul>
 <p>The review keeps a copy of what it shows. When the file changes later, your notes stay on the text you wrote them about.</p>
 <h3 id="reviews-notes">Notes and questions</h3>
-<p>Click a line to write a note on it; dragging still selects text to copy. The current line is marked with a plus beside it, and a line with a note or an answered question with a pencil. In a diff, click the <code>+</code> or <code>-</code> of a changed line to write one note on the whole run of added or removed lines it stands in. On a rendered page, click the paragraph, table or picture. ⌘-click opens a web link; a rendered page asks first.</p>
+<p>Click a line to write a note on it; dragging still selects text to copy. The current line is marked with a plus beside it, and a line with a note or an answered question with a speech bubble. In a diff, click the <code>+</code> or <code>-</code> of a changed line to write one note on the whole run of added or removed lines it stands in. On a rendered page, click the paragraph, table or picture. ⌘-click opens a web link; a rendered page asks first.</p>
 <p><strong>File note</strong> in the bar writes one on the whole document, or on the file of a diff you are looking at.</p>
 <p>An agent can pin three kinds of cards to the text: a <strong>question</strong>, with choices to pick or a reply in your words, a <strong>remark</strong>, and a <strong>change</strong> note that says what it edited since the last round. You can write a reply under any card; on a question where you pick one, it takes the place of the pick.</p>
 <p>In the bar, <strong>Inbox</strong> lists the cards the agent pinned and counts the open questions, and <strong>Notes</strong> lists what you wrote. Pick an entry to jump to it. <strong>Hide notes</strong> leaves the text alone, without notes and cards.</p>
@@ -680,13 +746,28 @@ agtermctl review open --diff HEAD~1</code></pre>
 <a href="/assets/docs-review-changes.webp" title="Enlarge"><img src="/assets/docs-review-changes.webp" alt="A diff beside the list of its four files, with changed words marked, a note under an added line and an answered question further down" width="1187" height="696" loading="lazy"></a>
 <figcaption>A review of a diff with only its changes shown and its question answered.</figcaption>
 </figure>
+<h3 id="reviews-folder">A folder of files</h3>
+<p><code>--folder</code> shows the tree beside the file, and you can write notes in as many files as you like. One Submit sends them all, each with the path of its file.</p>
+<figure>
+<a href="/assets/docs-review-folder.webp" title="Enlarge"><img src="/assets/docs-review-folder.webp" alt="A tree beside a source file, with a question and its two answers under the lines it is about" width="1187" height="696" loading="lazy"></a>
+<figcaption>A review of a folder, opened on the file the first question is about.</figcaption>
+</figure>
+<ul>
+<li>It opens on the first file the agent asks about. A row counts your notes in that file; the Inbox and the Notes list every file's.</li>
+<li>Tab goes between the tree and the text. All keys of a review work in the text, and those of the <a href="#files-tree">tree</a> in the tree.</li>
+<li>The tree follows the disk. A file with a note or a card is kept as you saw it, and the bar calls it a copy.</li>
+<li>A picture, a PDF or a file that cannot be shown has no lines: write a file note on it. Its cards and notes stand above it.</li>
+<li><strong>Diff</strong> shows what changed in the file, to read only. Notes go on the file itself, so Diff is off while you write one.</li>
+<li>It is one folder: to review another worktree, open another review.</li>
+</ul>
 <h3 id="reviews-end">Submit or cancel</h3>
-<p><strong>Submit</strong> sends everything you wrote. While questions still need an answer it shows how many and jumps to the first. To leave them open, write a file note saying why, and submit again. In a diff such a note covers the questions of its own file.</p>
+<p><strong>Submit</strong> sends everything you wrote. While questions still need an answer it shows how many and jumps to the first. To leave them open, write a file note saying why, and submit again. In a diff or a folder such a note covers the questions of its own file.</p>
 <p><strong>Cancel</strong>, Esc, <code>Q</code> and ⌘W throw the review away with your notes; while a note, a list or Find is open, Esc and ⌘W close that first. Once you have written a note or answered a card, cancelling asks for a second press within three seconds, and so does submitting with ⌘Return or <code>q</code>. A click on Submit sends at once.</p>
 <p>Submitting gives the agent your comments. It never publishes, merges or sends anything by itself.</p>
 <h3 id="reviews-keep">What happens to an open review</h3>
 <ul>
 <li>Notes and answers are saved as you type. After an agterm restart the review is back in its session with what was saved. In <a href="#restore-live">Live sessions</a> mode a script that waits for the answer still gets it; otherwise it can ask again by the review's id.</li>
+<li>If agterm stops unexpectedly while a review opens, it does not open that review again by itself, so one bad document cannot stop every start. The review says so in place of its text. <strong>Open Again</strong> tries once more, and Cancel throws it away; your notes stay until then. A script opens it again with <code>agtermctl session overlay reload</code>.</li>
 <li>⇧⌘J hides the review and brings it back, like any overlay. It stays open.</li>
 <li>Closing its window keeps it for the next time you open the window, and detaching its session from a remote window keeps it until you reattach the session. Closing its session cancels it once the time to undo the close has passed. When you close a session of another host that you attached in an ordinary window, undo it here or attach it again in that time: an undo on the host alone does not bring the review back. If the undo here leaves the session unattached, attach it again within a minute. Closing its split pane or deleting its window cancels it at once.</li>
 <li>When the disk is full, the bar says <strong>Not saved, try again</strong>. The text stays on screen, and Submit is refused until it is saved.</li>
@@ -701,7 +782,7 @@ agtermctl review open --diff HEAD~1</code></pre>
 <a href="/assets/docs-review-iphone.webp" title="Enlarge"><img src="/assets/docs-review-iphone.webp" alt="The same plan on an iPhone, with the note, the question under its line and Submit in the bar" width="300" height="652" loading="lazy"></a>
 <figcaption>The same plan on the iPhone.</figcaption>
 </figure>
-<p>On the iPhone, tap a line to write a note. The buttons in the bar have the same meaning as on the Mac, and a diff opens with only its changes. ✕ cancels the review and the terminal button hides it. The text there has no Find, and links in a rendered page do nothing.</p>
+<p>On the iPhone, tap a line to write a note. The buttons in the bar have the same meaning as on the Mac, and a diff opens with only its changes. A folder shows its tree as a list, as the <a href="#phone-files">Files page</a> does. ✕ cancels the review and the terminal button hides it. The text there has no Find, and links in a rendered page do nothing.</p>
           </section>
 
           <!-- NAVIGATION -->
@@ -758,7 +839,7 @@ The action palette over a split session. Attach Remote is greyed out: listed, bu
 <pre><code>map cmd+shift+up previous_visible_session
 map cmd+shift+down next_visible_session</code></pre>
 <p>With these bindings, ⌘↑ and ⌘↓ still jump between shell prompts.</p>
-<p><strong>Ctrl-Tab</strong> walks the recently used sessions: hold Ctrl and tap Tab (Shift-Tab goes back, Esc cancels), release Ctrl to switch. A single tap flips straight back to the session you came from. The order survives a relaunch. The title-bar clock button opens the same recent list for the mouse.</p>
+<p><strong>Ctrl-Tab</strong> walks the recently used sessions: hold Ctrl and tap Tab (Shift-Tab goes back, Esc cancels), release Ctrl to switch. A single tap flips straight back to the session you came from. The order survives a relaunch. The title-bar clock button opens the same recent list for the mouse. A page opened with <a href="#terminals-overlay"><code>--ctrl-tab</code></a> can use the key itself.</p>
 <p><strong>Back and Forward</strong> (⌘[ and ⌘], also in the Navigate menu and the action palette) work like a browser's. Back returns to the session you were on before your last move, and Forward steps to the next available visit. Every move of your own counts: a sidebar click, the palettes, Ctrl-Tab, next and previous, attention navigation, a new or reopened session. It records the session you leave, even one an agent switched to, and a move after Back clears Forward, as in a browser. A selection made through <code>agtermctl</code>, by auto-follow, or after a close or a filter change adds no step of its own. Each window keeps its own list of up to 50 visits, which starts empty at launch. Closed sessions drop out of it, and sessions hidden by the flagged view or the workspace filter are skipped until they show again. For the mouse, turn on the <strong>Back and forward</strong> title-bar buttons in <a href="#settings-interface">Settings ▸ Interface</a>.</p>
 <figure>
 <a href="/assets/docs-back-forward.webp" title="Enlarge"><img src="/assets/docs-back-forward.webp" alt="Title bar with the sidebar toggle followed by the Back and Forward pair in one pill, then the db shell session name" width="680" height="165" loading="lazy"></a>
@@ -948,12 +1029,20 @@ agtermctl session new --remote srv --window &quot;$win&quot;                   #
 <li>If this Mac refuses a question, it goes back to the other Mac. An overlay this Mac cannot show fails rather than opening over there. Closing such an overlay from a script asks it to end, and its result says how it did.</li>
 <li>A status sound follows the same rule, for the pane that set the status: it plays on the attached Mac it goes to, with that Mac's own blocked sound.</li>
 </ul>
+<p><strong><a href="#agtermctl-session-panel">Another session in a panel</a></strong> opens on the attached Mac too, with each pane connected to the other Mac or agterm-server, and stays on the Mac it opened on:</p>
+<ul>
+<li>From the other Mac's command line, <code>overlay close</code> and <code>resize</code> work. Hiding it, reading it and moving between its panes are done on this Mac.</li>
+<li>It closes when the connection drops. It is refused when this Mac's agterm is too old to show one, and when the session to show is itself attached from a third host.</li>
+<li>An agterm-server host with no Mac connected refuses it with <code>no connected Mac to show the overlay</code>.</li>
+<li>The iPhone app does not show these panels. With the phone leading a session on a Mac, the panel opens on that Mac.</li>
+</ul>
 <p><strong>Pages</strong> follow the same rule, and below, "this Mac" is the Mac a page opened on:</p>
 <ul>
 <li>A file page reads its files from the other Mac as needed, and its buttons and scripts act on the other Mac's session, so a page that answers its caller answers the program over there. Finder and browser are refused for it, since the file is not on this Mac.</li>
 <li>A web page loads directly here; with <code>--persistent</code> it uses this Mac's saved browser storage. A <code>localhost</code> or <code>*.localhost</code> page names a server on the other Mac, so it loads through an ssh forward from this Mac; an agterm here too old to forward refuses it. A <code>*.localhost</code> page needs a current agterm on both Macs.</li>
 <li>A picture, markdown or text page (<code>--image</code>, <code>--markdown</code>, <code>--text</code>) is fetched and built here. A markdown page follows its links to the other Mac's files (an older agterm here keeps them as text), and a picture opened without a size is sized for this screen, so an agent there can show you its screenshot. An agterm here too old for these pages refuses the open. <code>session overlay expand</code> from the other Mac lays out a JSON Lines page here, or switches a CSV or TSV page's columns, as it would locally; an agterm here too old for it refuses the command.</li>
 <li>A log page follows the file over there. <code>session overlay follow</code>, <code>search</code>, <code>wrap</code> and <code>changes</code> from the other Mac act on the page here and answer as they would locally; what you do in the page's bar reads back there. An agterm here too old for live text pages refuses a log page, opens a clicked log as a plain page, and refuses those commands.</li>
+<li>The <a href="#files">Files page</a> of a folder over there lists and reads it as needed. <strong>Files</strong> used here on an attached session asks the other Mac or agterm-server to open the folder that pane works in here, without taking the lead. When it cannot, a message says why. <code>--folder</code> names a folder on the machine the command runs on.</li>
 <li>Closing the page from a script over there takes it down here; reloading asks this Mac to do it.</li>
 <li><code>session overlay page</code> from the other Mac refuses a page shown here: it reads with this Mac's logins, so run it on this Mac.</li>
 </ul>
@@ -1210,7 +1299,7 @@ agtermctl session new --remote srv --window &quot;$win&quot;                   #
 <li>While the phone leads the pane, a question a program there opens with <code>agtermctl ask</code> comes to the phone as a card, and a page for that pane, or for the whole session when it is the main pane, fills the phone's screen (<a href="#phone-pages">Pages on the phone</a>). A picker or program overlay for that pane stays on the Mac; on agterm-server it goes to an attached Mac that can show it, and waits while none can.</li>
 <li>On a Mac host, the <strong>Custom Commands</strong> button at the top lists the <a href="#keymap-commands">custom commands</a> in its keymap and runs the one you tap in the pane you are looking at, as Navigate ▸ Custom Commands does on the Mac. The phone speaks up only when the Mac refuses it or does not answer; how it ends is not reported. To ask on the pane the phone leads, use <code>agtermctl ask</code> with <code>--target "$AGT_SESSION_ID" --pane-id "$AGT_PANE_ID"</code>. A page session has the same button.</li>
 <li>When the Mac takes the pane back, the phone dims it and shows <strong>in use on the Mac</strong>, with <strong>Take back</strong> and <strong>Back</strong>.</li>
-<li>When the connection drops, the phone keeps the last screen, pauses input and reconnects. Nothing typed while it was away is sent later.</li>
+<li>While the phone reconnects, drag down to read the scrollback already on the phone. A full-screen program may keep its history on the host, so only its last screen may be available. The phone discards terminal keystrokes until the new screen arrives.</li>
 </ul>
 <h3 id="phone-pages">Pages on the phone</h3>
 <p>While the phone leads a pane, a page opened for that pane shows on the phone instead of the Mac: an HTML file, a web page, markdown, an image, a text or log page, a document or a PDF. So does a page for the whole session while the phone leads the session's main pane. A page already open when the phone takes the pane moves to the phone, and moves back when the phone lets the pane go; each move reloads it. The page fills the screen under the pane's bar, which shows the page's own title with its file or site in small text under it. A site on <code>localhost</code> or your local network shows its title alone, and a page with no title shows only its file or site. The bar stays for a page opened with <code>--chromeless</code>.</p>
@@ -1224,6 +1313,20 @@ agtermctl session new --remote srv --window &quot;$win&quot;                   #
 <li>With <code>--persistent</code>, a web page keeps cookies and logins in a store on the phone. <code>agtermctl browser clear</code> on a Mac empties only that Mac's store.</li>
 <li><code>agtermctl session overlay page</code> on the host refuses a page shown on the phone.</li>
 <li>Pages need a current agterm on the host. With an older one a page stays on the Mac as before, and agterm-server holds it until an attached Mac can show it. Update every host the phone pairs with: once the phone updates its key line for forwarding, an older agterm there no longer lists that phone and cannot remove it.</li>
+</ul>
+<h3 id="phone-files">Files on the phone</h3>
+<p>A <a href="#files">Files page</a> or a review of a folder shows its tree as a list, and a tap on a file shows the file over the whole screen. <strong>Files</strong> at the bottom, or a swipe right, goes back to the same place in the list.</p>
+<figure>
+<a href="/assets/docs-files-iphone.webp" title="Enlarge"><img src="/assets/docs-files-iphone.webp" alt="On the left the folder's tree as a list, with dots on the folders that hold changes. On the right one file with Diff on and its added lines marked" width="600" height="633" loading="lazy"></a>
+<figcaption>The list, and what changed in one file since the main branch.</figcaption>
+</figure>
+<ul>
+<li>The order, icons and marks are the Mac's. Tap a folder to open or close it; touch and hold a row for <strong>Show Only This Folder</strong> and <strong>Show Ignored Files</strong>.</li>
+<li><strong>Diff</strong> at the bottom of a file shows its changes. Under the list of a whole checkout, the branch name switches between worktrees; a review stays in its folder.</li>
+<li>In a split, a swipe on the list or a file goes between the panes; from the left edge of a file it goes back to the list.</li>
+<li>In a review, going back to the list saves the note you were writing.</li>
+<li>A link from one markdown file to another does nothing there; pick the file in the list.</li>
+<li>The phone cannot open one by itself: an agent or a script opens it, or you do on the Mac before you take the pane on the phone.</li>
 </ul>
 <h3 id="phone-page-sessions">Page sessions on the phone</h3>
 <p>A page session or page companion is in the phone's list with the Mac sidebar's page icon. Tap it to open its page full screen. The phone shows a view of its own: scrolling, following links and reloading there change nothing on the host.</p>
@@ -1268,7 +1371,7 @@ agtermctl session new --remote srv --window &quot;$win&quot;                   #
 <li><strong>Smooth scrolling</strong>, on by default, moves terminal history with your finger. Off, history scrolls and glides a whole line at a time.</li>
 <li><strong>Hide split switch</strong>, off by default, gives the row of a split's Left / Right switch to the terminal; a sideways swipe still switches (<a href="#phone-pane">Open a pane</a>).</li>
 <li><strong>Send presses Return</strong>, on by default, makes compose's button Send, which presses Return after the text. Off, it is Insert, which leaves the text at the cursor (<a href="#phone-pane">Open a pane</a>).</li>
-<li><strong>About</strong> shows the app version, the one to quote when reporting a problem, with links to this guide and to Discussions.</li>
+<li><strong>About</strong> shows the app version, the one to quote when reporting a problem, with links to this guide, Discussions, <a href="/support">support</a> and the <a href="/privacy">privacy policy</a>, and the licenses of the software the app includes.</li>
 </ul>
 </section>
 
@@ -1355,7 +1458,13 @@ The Appearance tab.
 <li>Window background opacity and blur. Blur needs opacity below 100%.</li>
 <li>Sidebar tint, sidebar font size, sidebar density (Default, or Compact for shorter rows and a smaller indent), and
 workspace name weight: Light, Regular (the same as session names), Medium (the default), Semibold or Bold, which
-make workspace names stand out from the session names under them.</li>
+make workspace names stand out from the session names under them. The list of files on the left of a Files page or a
+diff review takes the sidebar's font size too, with short rows at either density. A program that wants to match the sidebar's color reads
+the tint from <code>sidebarBackgroundShift</code> in agterm's <code>settings.json</code>, in
+<code>~/Library/Application Support/agterm</code> by default or in <code>$AGTERM_STATE_DIR</code> when agterm was started
+with one: a whole number from 0 to 10, where 5 or no value is the terminal's own
+background, each step below it blends in 6% more white and each step above it 6% more black. Only read that file, since agterm
+writes it whole.</li>
 <li>Palette and switcher font size.</li>
 <li><strong>Inactive pane and backdrop mute</strong>: how much the terminal behind a floating panel dims, which covers the inactive half of a split and the session around a floating overlay or the quick terminal.</li>
 </ul>
@@ -1461,7 +1570,7 @@ close_session   reopen_recent   undo_close   clear_status
 snooze_1h   snooze_4h   snooze_8h   snooze_1d   snooze_2d   snooze_1w   go_to_snoozed
 increase_font_size   decrease_font_size   reset_font_size
 toggle_split   toggle_horizontal_split   toggle_scratch   toggle_search
-toggle_sidebar   toggle_flag   toggle_flagged_view   toggle_overlay   reload_page
+toggle_sidebar   toggle_flag   toggle_flagged_view   toggle_overlay   reload_page   open_files
 focus_left_pane   focus_right_pane   focus_workspace   toggle_workspace_filter
 toggle_workspace_collapse
 previous_session   next_session   first_session   last_session
@@ -1659,6 +1768,10 @@ agtermctl notify &quot;needs input&quot; --target &quot;$AGT_SESSION_ID&quot; --
 <td>a pane's <a href="#notifications-progress">progress report</a> starts, pauses, shows an error, resumes or clears; a change of percent alone fires nothing</td>
 </tr>
 <tr>
+<td><code>page</code></td>
+<td>a session file page calls <a href="#page-bridge-emit"><code>agterm.emit</code></a>. The payload carries the session name, page and instance IDs, the event name and any data the page supplied.</td>
+</tr>
+<tr>
 <td><code>review.opened</code>, <code>review.changed</code>, <code>review.later</code>, <code>review.ended</code></td>
 <td>a <a href="#reviews">review</a> opens, gets an edit, is put aside for later or ends; carries its id as <code>review</code>, its <code>title</code> and <code>revision</code>, and at the end <code>outcome</code> (<code>submitted</code> or <code>cancelled</code>) and <code>by</code></td>
 </tr>
@@ -1760,6 +1873,58 @@ for (const ws of tree.workspaces) for (const s of ws.sessions) {
   row.onclick = () =&gt; agterm.request(&#39;session.select&#39;, {target: s.id});
 }
 &lt;/script&gt;</code></pre>
+<h3 id="page-bridge-call">Call a page from a script</h3>
+<p>A page opened with <code>--html</code> and <code>--js</code> can also offer functions of its own, and <code>agtermctl call</code> runs them. An agent can then add its answer to an open page without a reload, so a half-written comment stays.</p>
+<pre class="html"><code>&lt;!-- answer.html, opened with --js --&gt;
+&lt;p id=&quot;answer&quot;&gt;Loading&lt;/p&gt;
+&lt;script type=&quot;module&quot;&gt;
+const answer = document.getElementById(&#39;answer&#39;);
+if (window.agterm?.expose) {
+  await agterm.expose(&#39;comments&#39;, {
+    reply({text}) {
+      answer.textContent = text;
+      return true;
+    },
+  });
+  answer.textContent = &#39;Ready&#39;;
+}
+&lt;/script&gt;</code></pre>
+<pre class="bash"><code>page=$(agtermctl session overlay open --html answer.html --js --page --follow --json | jq -r .result.pageID)</code></pre>
+<p>Once the page shows Ready, call it:</p>
+<pre class="bash"><code>agtermctl call &quot;${page}:comments.reply&quot; --args &#39;{&quot;text&quot;:&quot;Two workers share the map.&quot;}&#39;</code></pre>
+<ul>
+<li>The function gets the object passed with <code>--args</code>. What it returns, or what its promise resolves to, comes back as JSON in <code>result.value</code>.</li>
+<li>A call before the page has loaded and registered its functions fails with <code>not_ready</code> or <code>no_method</code>; try again. After a reload the page registers them again.</li>
+<li>The answer has 30 seconds to arrive. The function can still finish after a timeout or a lost connection, or when you close the session and undo that, so look at the page before calling again.</li>
+<li>A call does not mean that someone clicked. Do not write a function that relies on it.</li>
+<li>Only a file page of a session on this Mac takes calls: an overlay, a page session or a page companion. A web page, a sidebar panel and a page shown on another device refuse them.</li>
+</ul>
+<p>A script that did not open the page can find it by the functions it offers. <code>htmlOverlays[].methods</code> in <code>agtermctl tree --json</code> lists them, and <code>tree</code> covers one window at a time, so ask each open window. This looks for pages that offer <code>comments.reply</code>:</p>
+<pre class="bash"><code>agtermctl window list --json | jq -r &#39;.result.windows[] | select(.open) | .id&#39; |
+while IFS= read -r window; do
+  agtermctl tree --json --window &quot;$window&quot; &lt;/dev/null | jq -c --arg window &quot;$window&quot; &#39;
+    .result.tree.workspaces[].sessions[] as $s | $s.htmlOverlays[]?
+    | select((.methods // []) | index(&quot;comments.reply&quot;))
+    | {window: $window, session: $s.id, name: $s.name, pane, page: .id, file, title}&#39;
+done</code></pre>
+<p>Each line is one open page, with its window, its session and the <code>page</code> ID to call. Two pages showing the same file are two lines with different IDs. If more than one matches, choose by session or ask the user; do not take the first one or the one in front.</p>
+<p><code>methods</code> is left out while a page is loading, after it fails to load, and when it offers nothing. The list can change right after you read it, so a call can still fail with <code>no_method</code>.</p>
+<p>The error codes and limits are in the <a href="/commands">command reference</a>.</p>
+<h3 id="page-bridge-emit">Send an event from a page</h3>
+<p>A <code>--html --js</code> session page can tell a script when someone saves a comment. Sidebar panels and older viewers lack <code>agterm.emit</code>, so check in the save handler.</p>
+<pre class="javascript"><code>if (typeof window.agterm?.emit === "function") {
+  await agterm.emit("comments.changed", {revision: 3})
+} else {
+  document.body.append("Page events are unavailable here.")
+}</code></pre>
+<p>Start the listener on the host that opened the page before saving. From the open reply, set <code>page</code> to <code>result.originPageID</code> when present, otherwise <code>result.pageID</code>. A remote companion has a separate local ID. Keep using <code>result.pageID</code> for <code>result --page</code>.</p>
+<pre class="bash"><code>agtermctl events --kind page --json |
+  jq --unbuffered -c --arg page "$page" '
+    .payload | select(.page == $page and .event == "comments.changed") | .data'</code></pre>
+<p>This prints <code>{"revision":3}</code>. You can leave out the second argument. Every event reader and any <code>on page</code> hook can see the data, so keep private notes on the page.</p>
+<p>The promise resolves when the host records the event, even when you save on another Mac or a phone. It rejects invalid input and fails if the host refuses the event, is unreachable or lacks support. If the connection drops after recording but before the reply, delivery is uncertain and the promise may take minutes to reject. Include an ID or revision so the listener can ignore duplicate saves on retry.</p>
+<p>The host supplies <code>payload.page</code> and <code>payload.instance</code>. Two viewers of the same page have different instance IDs. Reconnecting gives the viewer a new one.</p>
+<p>Use a name like <code>group.event</code>. The name and JSON together must fit in 16 KiB. See the <a href="/commands">command reference</a> for limits. Emit on changes. All event kinds share 4096 history entries, so sending every pointer move can push other events out.</p>
 <h3 id="page-bridge-files">Files dropped or pasted on a page</h3>
 <p>A page opened with <code>--html</code>, <code>--js</code> and <code>--accept-files</code> takes a drop or ⌘V of files the way a <a href="#terminals-paste">pane</a> does, as paths. The files never reach the page itself, so it gets no contents and no <code>drop</code> or <code>paste</code> event for them. Instead <code>window</code> receives <code>agterm:files</code>:</p>
 <pre class="html"><code>&lt;!-- inbox.html, opened with --js --accept-files --&gt;
@@ -1797,7 +1962,7 @@ addEventListener(&#39;agterm:files&#39;, (e) =&gt; {
 <pre class="html"><code>&lt;!-- branches.html --&gt;
 &lt;button type=&quot;button&quot; data-agterm=&quot;session.overlay.submit&quot; data-agterm-args=&#39;{&quot;value&quot;:&quot;main&quot;}&#39;&gt;main&lt;/button&gt;
 &lt;form data-agterm=&quot;session.overlay.submit&quot;&gt;&lt;input name=&quot;value&quot; placeholder=&quot;other&quot;&gt;&lt;/form&gt;</code></pre>
-<p><strong>Refused from a page:</strong> commands that stream or finish after their reply (<code>zmx.present</code>, <code>zmx.reset</code>, <code>catalog.subscribe</code>, <code>session.overlay.job.run</code>, <code>session.overlay.page.serve</code>, <code>session.companion.page.attach</code> and <code>sidebar.panel.attach</code>), <code>session.overlay.page</code>, since a page shown on another Mac could otherwise read a page this Mac renders with its logins, <code>insert</code> and <code>insert.submit</code>, so a page cannot type into another field, <code>action.run</code>, since it acts on whatever session is selected, every <code>review</code> command and a close or submit of an overlay that holds a review, so a page cannot answer one for you, and any request from a frame inside the page. See the <a href="/commands">command reference</a> for <code>submit</code> and <code>result --page</code>.</p>
+<p><strong>Refused from a page:</strong> commands that stream or finish after their reply (<code>zmx.present</code>, <code>zmx.reset</code>, <code>catalog.subscribe</code>, <code>session.overlay.job.run</code>, <code>session.overlay.page.serve</code>, <code>session.companion.page.attach</code> and <code>sidebar.panel.attach</code>), <code>session.overlay.page</code>, since a page shown on another Mac could otherwise read a page this Mac renders with its logins, <code>session.overlay.call</code>, so a page cannot call into another one, <code>insert</code> and <code>insert.submit</code>, so a page cannot type into another field, <code>action.run</code>, since it acts on whatever session is selected, every <code>review</code> command and a close or submit of an overlay that holds a review, so a page cannot answer one for you, and any request from a frame inside the page. See the <a href="/commands">command reference</a> for <code>submit</code> and <code>result --page</code>.</p>
 </section>
           <section id="agtermctl">
 <h2>agtermctl</h2>
@@ -2092,15 +2257,17 @@ The same question in the default terminal style and with <code>--style gui</code
 </ul>
 <p>Placement, sizing, input priority, result polling and cancellation are in the <a href="/commands#ask">ask reference</a>.</p>
 <h3 id="agtermctl-review">Reviews</h3>
-<p><code>review open</code> asks the user to <a href="#reviews">review</a> a file or a diff. It prints the review's id at once; with <code>--wait</code> it waits and prints the answer.</p>
+<p><code>review open</code> asks the user to <a href="#reviews">review</a> a file, a diff or a folder of files. It prints the review's id at once; with <code>--wait</code> it waits and prints the answer.</p>
 <pre class="bash"><code>agtermctl review open plan.md --cards cards.json --wait
 agtermctl review open --diff HEAD~1 -- src    # what git diff would report
 agtermctl review open --diff --staged
+agtermctl review open --folder ~/src/app --cards cards.json   # any file in it
 agtermctl review open report.html --render    # the page as it renders
 agtermctl review open notes.txt --fit         # a panel to fit a short text
 agtermctl review show 9f3c                    # what it holds so far
 agtermctl review show 9f3c --content          # the text under review
 agtermctl review note 9f3c --lines 12-15 "why twice?"
+agtermctl review note 9f3c --path src/main.go --lines 12 "why twice?"   # in a diff or a folder
 agtermctl review answer 9f3c A1 --pick sqlite
 agtermctl review submit 9f3c
 agtermctl review move 9f3c --target 51ab      # show it over another session
@@ -2129,7 +2296,7 @@ agtermctl review result 9f3c --wait           # also after a restart</code></pre
 <tr><td><code>kind</code></td><td><code>question</code>, <code>remark</code> or <code>change</code></td></tr>
 <tr><td><code>text</code></td><td>the card's text, in markdown</td></tr>
 <tr><td><code>lines</code></td><td>the lines it is about, as a string such as <code>"12"</code> or <code>"12-15"</code>; <code>null</code> puts it at the top</td></tr>
-<tr><td><code>path</code>, <code>side</code></td><td>in a diff: the file, and <code>old</code> or <code>new</code>; with <code>lines</code> <code>null</code> the card is about the whole file</td></tr>
+<tr><td><code>path</code>, <code>side</code></td><td>in a diff: the file, and <code>old</code> or <code>new</code>; with <code>lines</code> <code>null</code> the card is about the whole file. In a folder: <code>path</code> alone, relative to the folder</td></tr>
 <tr><td><code>options</code></td><td>a question's choices: <code>label</code>, and optionally <code>description</code>, <code>recommended</code>, and with <code>multi</code> <code>checked</code></td></tr>
 <tr><td><code>multi</code></td><td><code>true</code> lets the user pick several choices; those marked <code>checked</code> start picked and count as the answer</td></tr>
 </tbody>
@@ -2140,14 +2307,14 @@ Good, ship it
 
 ## /Users/me/project/plan.md:3-5 ( )
 Say when this runs</code></pre>
-<p>In a diff the path is the file's, and the mark in brackets is <code>+</code> for added lines, <code>-</code> for the old side and a space for the rest. A review with cards, or <code>--json</code>, gives one JSON object with <code>outcome</code>, <code>by</code>, <code>notes</code> and <code>replies</code>. A reply has the card's <code>id</code>, its <code>picks</code> and <code>text</code>, with <code>none</code> when the user picked none of several choices and <code>deferred</code> when a file note explains why the question stayed open; the <code>text</code> of a deferred reply is agterm's own sentence, not yours. <code>by</code> is <code>user</code> when the answer came from the screen and <code>control</code> when a script sent it or the review ended with its session, pane or window; it names the route and proves nothing. A cancelled review prints nothing, or with <code>--json</code> an object without notes.</p>
+<p>In a folder each record names its file by its path in the folder. In a diff the path is the file's too, and the mark in brackets is <code>+</code> for added lines, <code>-</code> for the old side and a space for the rest. A review with cards, or <code>--json</code>, gives one JSON object with <code>outcome</code>, <code>by</code>, <code>notes</code> and <code>replies</code>. A reply has the card's <code>id</code>, its <code>picks</code> and <code>text</code>, with <code>none</code> when the user picked none of several choices and <code>deferred</code> when a file note explains why the question stayed open; the <code>text</code> of a deferred reply is agterm's own sentence, not yours. <code>by</code> is <code>user</code> when the answer came from the screen and <code>control</code> when a script sent it or the review ended with its session, pane or window; it names the route and proves nothing. A cancelled review prints nothing, or with <code>--json</code> an object without notes.</p>
 <p>The <a href="/commands#review">command reference</a> has every option, the size limits and what is refused.</p>
 <h3 id="agtermctl-insert">Typing into a page or question field</h3>
 <p><code>agtermctl insert</code> types text into the field you are looking at on an HTML page, in a review's open note or in a question dialog, as if you typed it: the text replaces the selection, and the page sees ordinary input events, so a page that keeps a draft keeps this text too. A dictation tool uses it to put a transcript where your cursor is.</p>
 <pre class="bash"><code>agtermctl insert --window W --page PAGE_ID &quot;dictated text&quot;
 pbpaste | agtermctl insert --window W --ask ASK_ID --stdin</code></pre>
 <p>On the Mac showing the field, get <code>W</code> from <code>agtermctl window list</code>, then the page or question id from <code>agtermctl tree --window W --json</code>. The text goes in only while that window is in front, the page or question is on top of it, and its own text field has the keyboard; otherwise nothing is typed and the command exits 1. Exit 2 means agterm could not confirm the text arrived: the field may hold it, so look before trying again. In neither case send the text to the terminal instead: the page or question you meant may no longer be the one in front. The checks, exit codes and messages are in the <a href="/commands#insert">insert reference</a>.</p>
-<p>Add <code>--submit</code> to press Return in the page's field after the text, so a chat box sends it or a form submits. Exit 3 means the text is in the field but Return was not pressed, because you switched away in between: do not send the text again. It works on pages only: in a question dialog Return could pick the highlighted button.</p>
+<p>Add <code>--submit</code> to press Return in the page's field after the text, so a chat box sends it or a form submits. In a review's note or answer it presses ⌘Return instead, which saves that note and leaves the review open. Exit 3 means the text is in the field but Return was not pressed, because you switched away in between: do not send the text again. It works on pages only: in a question dialog Return could pick the highlighted button.</p>
 <h3 id="agtermctl-overlays">Overlays</h3>
 <p>An overlay runs a program over a session without disturbing the shell beneath.</p>
 <pre class="bash"><code>agtermctl session overlay open &quot;revdiff HEAD~3&quot; --target 9f3c        # full, hides the shell beneath
@@ -2162,7 +2329,8 @@ agtermctl session overlay close --target 9f3c
 agtermctl session overlay result                       # the last overlay&#39;s exit status
 agtermctl session overlay open &quot;revdiff HEAD~3&quot; --target 9f3c --pane right   # cover one split pane
 agtermctl session overlay copy --target 9f3c --pane right   # the selection made inside it
-agtermctl session overlay text --target 9f3c --pane right   # its screen</code></pre>
+agtermctl session overlay text --target 9f3c --pane right   # its screen
+agtermctl session overlay open --session 41d0 --title-bar --target 9f3c   # another session, in a panel</code></pre>
 <table>
 <colgroup>
 <col style="width: 50%" />
@@ -2210,6 +2378,23 @@ agtermctl session overlay text --target 9f3c --pane right   # its screen</code><
 <li><code>tree --json</code> reports the covered panes as <code>paneOverlays</code>.</li>
 <li><code>AGTERM_PANE</code> is the spawn role and is not updated after a promotion or swap, so a long-running shell should not assume <code>--pane "$AGTERM_PANE"</code> still names its slot.</li>
 </ul>
+<h3 id="agtermctl-session-panel">Another session in a panel</h3>
+<p><code>session overlay open --session ID</code> shows another session in a floating panel over the target, so you can look at it and type in it without leaving the session you are in. Its programs keep running where they are. Both sessions can be in any open window, and the shown one needs <a href="#restore-live">Live sessions</a>.</p>
+<figure>
+<a href="/assets/docs-session-panel.webp" title="Enlarge"><img src="/assets/docs-session-panel.webp" alt="A session named release notes with a floating panel over it that shows both panes of the pane split session, its title and a close button" width="1187" height="696" loading="lazy"></a>
+<figcaption>The <strong>pane split</strong> session in a panel over <strong>release notes</strong>, opened with <code>--title-bar</code>.</figcaption>
+</figure>
+<p>A session with a split shows both panes, side by side or stacked as it has them. A hidden split shows only the pane that was in use. A pane added later appears the next time you open the panel.</p>
+<ul>
+<li><strong>Size.</strong> 95 percent of the target unless you give <code>--size-percent</code>, <code>--width</code> or <code>--height</code>.</li>
+<li><strong>Title bar.</strong> <code>--title-bar</code> adds a bar with a close button and the shown session's title, written as the window's title bar writes it, with the same Settings ▸ Interface choices. Without it the panel has no bar.</li>
+<li><strong>Keys.</strong> <kbd>⌘W</kbd> closes the panel; when it is zoomed, the first <kbd>⌘W</kbd> leaves zoom. <kbd>⌃1</kbd>, <kbd>⌃2</kbd> and the other pane keys move between the panel's panes. Dragging its divider leaves the shown session's own divider alone.</li>
+<li><strong>In its own place</strong> the shown session is covered with <strong>In use in a panel on this Mac</strong>, since its programs are now sized for the panel. When the panel is on another Mac, the Mac running the session says <strong>In use from another Mac</strong>. A click there takes the pane back, and the panel's pane then says <strong>In use elsewhere</strong>. Closing the panel gives the session its size back.</li>
+<li><strong>When a pane ends</strong>, or is restarted, the other one fills the panel. The panel closes with its last pane, and when the connection to a session on another host drops.</li>
+<li><strong>Clicked files.</strong> A <kbd>⌘</kbd>-click on an absolute path shows the file in Finder; a relative path does nothing. When the shown session runs on another host it plays the alert sound and opens nothing.</li>
+</ul>
+<p>From a script, <code>overlay close</code>, <code>resize</code>, <code>hide</code>, <code>show</code>, <code>copy</code> and <code>text</code> work on the panel, the last two reading its focused pane and refused while that pane is covered. <code>session focus</code> and <code>session resize</code> act on its panes while it is in front. There is no exit status, so <code>--block</code> and <code>overlay result</code> are refused. <code>tree --json</code> reports the panel as <code>overlaySession</code>.</p>
+<p>When another Mac leads the target, the panel opens there: see <a href="#remote-sessions-present">Questions, overlays and pages from the other Mac</a>.</p>
 <h3 id="agtermctl-hud">Message panel (HUD)</h3>
 <p>A HUD shows a message over a session while a script or agent works, so the session says what is happening instead of sitting silent. It is passive: the session keeps the keyboard, the terminal is neither dimmed nor blocked, and nothing waits for an answer.</p>
 <pre class="bash"><code>agtermctl session hud &quot;gathering options…&quot; --spinner --detail &quot;scanning branches&quot; --target &quot;$AGTERM_SESSION_ID&quot;
@@ -2446,7 +2631,7 @@ Claude Code (left) asks codex (right) to check its reading; the reply arrives in
 <li>Revealing selects the file without running it, so a link in untrusted output pointing at a <code>.app</code> or <code>.command</code> cannot launch it; opening stays a separate, explicit action. A <code>file://</code> link naming another host is ignored, so a stray link cannot trigger a Finder network mount. Web and <code>mailto</code> links open as before.</li>
 </ul>
 <p>Esc or ⌘. closes a picture, markdown, text, log, diff or PDF page, one step per press: it first closes the file or heading list, then closes Find, and only then closes the page. A clicked <code>.html</code> page, pages opened with <code>--html</code> or <code>--url</code>, and page companions keep Esc for themselves; <code>--esc</code> changes that for a <a href="#terminals-overlay"><code>--url</code> page</a>.</p>
-<p><strong>Text pages</strong> run nothing, load nothing and link nowhere: a URL in a log stays text. Text pages use the terminal font and size set in Settings; a markdown page takes the size, and the font for its code. Selecting with the mouse in either copies to the clipboard when <code>copy-on-select</code> does so in the terminal. The buttons sit in the page's top bar, moving to a row under it when the page is too narrow for them. Find works like the terminal's search: hidden until ⌘F or <code>/</code> opens it at the top right, closed by ⌘F again or Esc. A long line fades out at a side that hides more of it until you wrap it; a wrapped line keeps its number on its first row, and the page keeps the choice until it closes. ⌘F always searches what is on top, so over a page or overlay it never reaches the terminal behind.</p>
+<p><strong>Text pages</strong> run nothing, load nothing and link nowhere: a URL in a log stays text. Text pages use the terminal font and start at the size set in Settings; a markdown page takes the size, and the font for its code. ⌘+ and ⌘− change the text size of every text page, markdown page and review at once, ⌘0 restores each page's default size, and agterm remembers the choice. The terminal and web pages keep their own sizes. Selecting with the mouse in a text or markdown page copies to the clipboard when <code>copy-on-select</code> does so in the terminal. The buttons sit in the page's top bar, moving to a row under it when the page is too narrow for them. Find works like the terminal's search: hidden until ⌘F or <code>/</code> opens it at the top right, closed by ⌘F again or Esc. A long line fades out at a side that hides more of it until you wrap it; a wrapped line keeps its number on its first row, and the page keeps the choice until it closes. ⌘F always searches what is on top, so over a page or overlay it never reaches the terminal behind.</p>
 <table>
 <colgroup>
 <col style="width: 50%" />
@@ -2517,7 +2702,7 @@ A clicked <code>.patch</code>: the bar steps between changes and between files.
 A clicked <code>.md</code> file, rendered in the terminal's theme.
 </figcaption>
 </figure>
-<p><strong>Markdown pages</strong> show a leading YAML frontmatter block as code, pictures kept in the file's own folder, and the alt text of any other picture. Find, <code>]</code>, <code>[</code> and <code>f</code> work as on a text page: the heading button names the heading in view and lists every heading the way a diff lists its files, and a step or pick puts the heading at the top. On the Mac a <code>&lt;details&gt;</code> section starts closed, or open when the file marks it <code>open</code>, and a click on its line opens or closes it. Find counts matches in closed sections, and stepping to a match, a heading or a link inside one opens it. HTML comments are hidden, and other HTML shows as text. They run none of the file's script and hand a web link to the browser only after asking. A relative link to another <code>.md</code> or <code>.markdown</code> file in the same folder or below opens in the same page, with Back and Forward. A file directly in <code>/</code> or your home folder keeps its links as text and shows no Back or Forward.</p>
+<p><strong>Markdown pages</strong> show a leading YAML frontmatter block as code, pictures kept in the file's own folder, and the alt text of any other picture. Find, <code>]</code>, <code>[</code> and <code>f</code> work as on a text page: the heading button names the heading in view and lists every heading the way a diff lists its files, and a step or pick puts the heading at the top. On the Mac a <code>&lt;details&gt;</code> section starts closed, or open when the file marks it <code>open</code>, and a click on its line opens or closes it. Find counts matches in closed sections, and stepping to a match, a heading or a link inside one opens it. HTML comments are hidden, and other HTML shows as text. A table too wide for the page scrolls sideways in place, with the trackpad or the scroll bar under it on the Mac and with a swipe on the iPhone, while the text around it stays put; stepping to a match in a hidden column brings it into view. They run none of the file's script and hand a web link to the browser only after asking. A relative link to another <code>.md</code> or <code>.markdown</code> file in the same folder or below opens in the same page, with Back and Forward. A file directly in <code>/</code> or your home folder keeps its links as text and shows no Back or Forward.</p>
 <p><strong>Remote sessions.</strong> In a session attached from another Mac or in a remote window, a path names a file on that Mac or Linux host, so the click goes there; a scratch running there works the same way. The picture, markdown, text, log, HTML or PDF page opens and shows here, a relative path looked up in that pane's directory there. A web link to <code>localhost</code>, a <code>*.localhost</code> name, <code>127.0.0.1</code> or <code>::1</code> names that host, so it opens through an ssh forward from this Mac once the forward answers. A click that cannot open and a click while that Mac runs an older agterm show a short panel saying why, or beep when no panel can be shown.</p>
 <p>⌘⌥-click on such a path saves the file to this Mac. agterm copies it, up to 64 MB whatever its type, and then asks where to save it, naming the host and the path you clicked. A saved file is quarantined like a download, so macOS may ask before opening it. When the file cannot be saved, agterm says why. Both sides need an agterm with this feature.</p>
 <h4 id="links-session">Session links</h4>
@@ -3035,7 +3220,7 @@ Settings ▸ General ▸ Restore sessions. The note under it is a reminder that 
 <ul>
 <li>a tool in a session created before session-host support asks for the microphone after every update;</li>
 <li>a session needs a Live fix that reaches only new sessions;</li>
-<li>a session under an older build's session host cannot use the microphone after an update;</li>
+<li>a session started by agterm 0.50.0 or earlier lost the microphone, screen recording or computer control after an update;</li>
 <li>a session under an older build's or another login's session host cannot reach the local network.</li>
 </ul>
 <p>For the session host problems, one pane can move to the current host without the reset: <code>agtermctl session restart</code> replaces just that pane's shell and running program and runs the command you give it with <code>--command</code> (<a href="https://github.com/umputun/agterm/blob/master/docs/troubleshooting.md#a-live-session-started-before-an-update-or-a-logout-cannot-use-the-microphone-or-the-local-network">troubleshooting</a>). A terminal started against a shell from before agterm 0.32.0 cannot report its attachment, so the restart refuses it after 10 seconds and changes nothing; use the reset for that pane.</p>

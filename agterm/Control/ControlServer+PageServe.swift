@@ -38,6 +38,8 @@ extension ControlServer: PageServeHost {
         for store in openStores where store.closeLostPage(page) { return }
     }
 
+    func folderStore(_ page: UUID) -> AppStore? { openStores.first { $0.remotePageClaimToken(page) != nil } }
+
     func closeReview(_ id: UUID, _ exit: ReviewExit) -> ReviewFailure? { library.closeReview(id, exit) }
 
     func reofferLostPage(_ page: UUID) -> Bool { openStores.contains { $0.remotePageLost(page) } }
@@ -66,17 +68,26 @@ extension ControlServer: PageServeHost {
         openStores.contains { $0.failPageCandidate(page, token: token) }
     }
 
+    func localSessionPage(_ id: UUID) -> HtmlOverlay? {
+        for store in openStores where store.htmlOverlaySlot(id) != nil {
+            return store.htmlOverlay(withID: id)
+        }
+        return nil
+    }
+
     /// remotePagePlace finds where page `page` is reserved now, nil once it ended or the viewer it was handed to left:
     /// a swap moves the slot, and a gone owner means the page belongs to a stream that ended.
     func remotePagePlace(_ page: UUID) -> (session: UUID, pane: OverlayPane?, window: UUID?)? {
         for store in openStores {
-            for session in store.workspaces.flatMap(\.sessions) {
-                guard let slot = session.remoteOverlays.slot(job: page.uuidString), slot.page != nil,
-                      let owner = slot.owner, presentationHub.isConnected(owner: owner) else { continue }
-                return (session.id, slot.pane, library.windowID(for: store))
+            if let slot = store.presentedPageSlot(page) {
+                return (slot.session.id, slot.pane, library.windowID(for: store))
             }
         }
         return nil
+    }
+
+    func emitPageEvent(_ event: PageEvent, from stream: PageServeStream) -> Bool {
+        openStores.contains { $0.emitRemotePageEvent(event, from: stream, attachments: pageAttachments) }
     }
 
     /// receiveRemotePageFrame hands what viewer `sender` reported about a page to its store, logging why a page was

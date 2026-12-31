@@ -246,6 +246,25 @@ final class HtmlOverlayRegistryTests: HtmlPageTestCase {
         }
     }
 
+    func testASidebarColorChangeKeepsWhatWasTypedAndReachesTheNextLoad() async throws {
+        try write("form.html", "<title>F</title><input id=t>")
+        let overlay = try open(file: "form.html", grant: pages.path)
+        let page = try registry.webPage(for: overlay, store: store)
+        try await waitFor("loaded") { self.current?.loadState == .loaded }
+        _ = try await page.webView.evaluateJavaScript("document.getElementById('t').value = 'draft'")
+        let theme = registry.theme(backgroundColor: nil)
+        page.applyTheme(HtmlOverlayTheme(background: theme.background, foreground: theme.foreground, sidebarBackground: "#123456",
+                                         dark: theme.dark, palette: theme.palette))
+        XCTAssertFalse(page.webView.isLoading)
+        let typed = try await page.webView.evaluateJavaScript("document.getElementById('t').value")
+        XCTAssertEqual(typed as? String, "draft")
+        XCTAssertNil(registry.reload(sessionID: session.id, pane: nil, target: .current, store: store))
+        try await waitFor("reloaded") { !page.webView.isLoading && self.current?.loadState == .loaded }
+        let color = try await page.webView.evaluateJavaScript(
+            "getComputedStyle(document.documentElement).getPropertyValue('--agterm-sidebar-background')")
+        XCTAssertEqual(color as? String, "#123456")
+    }
+
     func testTheFileAloneGrantKeepsSiblingScriptsOut() async throws {
         let page = try open(javascript: true)
         _ = try registry.webPage(for: page, store: store)
@@ -716,6 +735,8 @@ final class HtmlOverlayRegistryTests: HtmlPageTestCase {
         let port = try await serve(.ipv4(.loopback), ["/": .init(body: cancel + "<p>plain</p>")])
         let (page, window) = try shown(try openURL("http://127.0.0.1:\(port)/", javascript: true))
         defer { window.close() }
+        // a locked screen hides every window, and WebKit runs no frame callbacks in a hidden one
+        page.webView.setValue(false, forKey: "windowOcclusionDetectionEnabled")
         window.orderFront(nil)
         XCTAssertEqual(page.webView.value(forKey: "drawsBackground") as? Bool, false)
         try await waitFor("browser canvas") { page.webView.value(forKey: "drawsBackground") as? Bool == true }
@@ -779,6 +800,21 @@ final class HtmlOverlayRegistryTests: HtmlPageTestCase {
             """, arguments: [:], in: nil, contentWorld: ReviewPageBridge.world)
         try click(try XCTUnwrap(place as? [Double]), in: page.webView, window: window)
         try await waitFor("the note's editor") { bridge.model?.editor?.target == .note(ReviewAnchor(lines: ReviewLines(4, 4))) }
+
+        // regression: with the keyboard outside the open note, the key ended the review in place of saving the note
+        try await waitForScript("document.activeElement?.tagName", in: page.webView) { $0 == "TEXTAREA" }
+        _ = try await page.webView.evaluateJavaScript("document.activeElement.blur()")
+        try sendKey("\r", keyCode: 36, modifiers: .control, to: window)
+        try await waitFor("the note closes") { bridge.model?.editor == nil }
+        XCTAssertNotNil(ReviewRegistry.shared.entry(review.id))
+
+        try click(try XCTUnwrap(place as? [Double]), in: page.webView, window: window)
+        try await waitForScript("document.activeElement?.tagName", in: page.webView) { $0 == "TEXTAREA" }
+        page.webView.insertText("dictated")
+        try await waitFor("the text arrives") { bridge.model?.editor?.text == "dictated" }
+        XCTAssertTrue(ControlServer.pressReturn(in: window, modifiers: .command).ok)
+        try await waitFor("the note is saved") { bridge.model?.editor == nil }
+        XCTAssertEqual(ReviewRegistry.shared.entry(review.id)?.draft.notes.map(\.text), ["dictated"])
     }
 
     private func writeBeacon() async throws -> (LoopbackServer, String) {

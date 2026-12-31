@@ -236,6 +236,11 @@ public protocol ControlActions {
     /// goSessionOverlayFiles moves the diff page in the addressed slot to a file, or a markdown page to a heading, named
     /// by its number from 1 or its path or text as the page shows it, and answers `N of M: path`.
     func goSessionOverlayFiles(_ target: String?, window: String?, pane: OverlayPane?, to: String) async -> ControlResponse
+    /// openSessionOverlayFile moves the folder page in the addressed slot to the file or folder at `path` in it.
+    func openSessionOverlayFile(_ target: String?, window: String?, pane: OverlayPane?, path: String) async -> ControlResponse
+    /// setSessionOverlayDiff sets whether the folder page in the addressed slot shows what changed in the picked file;
+    /// `result.text` names the state left.
+    func setSessionOverlayDiff(_ target: String?, window: String?, pane: OverlayPane?, mode: ControlToggleMode) async -> ControlResponse
     /// openReview reads the files `options` names and shows them as a review over the session or one pane.
     func openReview(_ target: String?, window: String?, options: ControlReviewOpenOptions) async -> ControlResponse
     /// endReview ends review `id` for a command, a submit with `answers` once the screen showing it handed over what it still holds.
@@ -250,6 +255,8 @@ public protocol ControlActions {
     func runRemoteReview(_ request: ControlRequest, id: UUID) async -> ControlResponse
     func openSessionOverlay(_ target: String?, window: String?,
                             options: ControlSessionOverlayOpenOptions) -> ControlResponse
+    /// openSessionPanel shows another session's running panes over the target.
+    func openSessionPanel(_ target: String?, window: String?, options: ControlSessionPanelOpenOptions) -> ControlResponse
     func closeSessionOverlay(_ target: String?, window: String?, pane: OverlayPane?) async -> ControlResponse
     func resizeSessionOverlay(_ target: String?, window: String?, sizePercent: Int?) -> ControlResponse
     /// resizeSessionOverlay with `points` re-sizes from `sizePercent` with exactly those axes, or alone changes only them.
@@ -290,6 +297,8 @@ public protocol ControlActions {
     /// HTML, or with `visibleText` its rendered text.
     func readSessionOverlayPage(_ target: String?, window: String?, pane: OverlayPane?,
                                 visibleText: Bool) async -> ControlResponse
+    /// callPage runs a method the page registered in its current document. The page is found by its own id alone.
+    func callPage(_ call: PageCall) async -> PageCallOutcome
     /// The host measures the validated message and reserves the shared overlay slot for the native panel.
     func openHud(_ target: String?, window: String?, spec: HudSpec) -> ControlResponse
     func openHud(_ target: String?, window: String?, spec: HudSpec,

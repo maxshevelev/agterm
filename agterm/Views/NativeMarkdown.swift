@@ -49,10 +49,10 @@ struct NativeMarkdown: @unchecked Sendable {
                       bodyLine: positions ? markdown.utf8.count { $0 == 0x0A } - split.body.utf8.count { $0 == 0x0A } + 1 : nil)
     }
 
-    /// init lays out `parsed` with the pictures `embedding` holds; `links` is whether the page may open neighbouring
-    /// files, without which their links stay text.
+    /// init lays out `parsed` with the pictures `embedding` holds; `links` is which neighbouring files
+    /// the page may open; other links stay text.
     /// `keepsBreaks` starts a new line at each line break inside a paragraph, as a review's cards do.
-    init(_ parsed: Parsed, embedding: MarkdownEmbedding, links: Bool, keepsBreaks: Bool = false) {
+    init(_ parsed: Parsed, embedding: MarkdownEmbedding, links: MarkdownLink.Reach, keepsBreaks: Bool = false) {
         let images = embedding.pictures.map(Self.decode)
         var builder = Builder(references: embedding.references.filter { images[$0.value] != nil }, links: links, keepsBreaks: keepsBreaks,
                               bodyLine: parsed.bodyLine)
@@ -114,6 +114,9 @@ struct NativeMarkdown: @unchecked Sendable {
         for (range, section) in summaries {
             text.addAttributes([.markdownSection: section, .cursor: NSCursor.pointingHand], range: range)
         }
+        for case (let range, let block) in blocks {
+            if case .cell(let cell) = block.kind { style.measure(text.attributedSubstring(from: range), in: cell) }
+        }
         return text
     }
 
@@ -143,7 +146,7 @@ extension NSAttributedString.Key {
 }
 
 extension NativeTextDocument {
-    init(markdown parsed: NativeMarkdown.Parsed, embedding: MarkdownEmbedding, links: Bool) {
+    init(markdown parsed: NativeMarkdown.Parsed, embedding: MarkdownEmbedding, links: MarkdownLink.Reach) {
         let laid = NativeMarkdown(parsed, embedding: embedding, links: links)
         self.markdown = laid
         styled = StyledText(plain: laid.plain)
@@ -226,7 +229,7 @@ private enum SourceLines {
 private struct Builder {
     /// references maps each picture reference to the decoded image it shows.
     let references: [String: Int]
-    let links: Bool
+    let links: MarkdownLink.Reach
     let keepsBreaks: Bool
     /// bodyLine is the source line the parsed text starts on, nil when the parse kept no positions.
     let bodyLine: Int?
@@ -269,7 +272,7 @@ private struct Builder {
         var origins: [Int: ReviewLines] = [:]
     }
 
-    init(references: [String: Int], links: Bool, keepsBreaks: Bool, bodyLine: Int?) {
+    init(references: [String: Int], links: MarkdownLink.Reach, keepsBreaks: Bool, bodyLine: Int?) {
         self.references = references
         self.links = links
         self.keepsBreaks = keepsBreaks
@@ -340,7 +343,8 @@ private struct Builder {
     }
 
     private func lines(of run: AttributedString.Runs.Run) -> ReviewLines? {
-        guard let bodyLine, let position = run.markdownSourcePosition else { return nil }
+        // text after a bare email address can get line 0 from Foundation, where real lines start at 1
+        guard let bodyLine, let position = run.markdownSourcePosition, position.startLine >= 1 else { return nil }
         return ReviewLines(position.startLine + bodyLine - 1, position.endLine + bodyLine - 1)
     }
 
@@ -559,7 +563,7 @@ private struct Styler {
     private var boxes: [Int: NSTextBlock] = [:]
     private var quotes: [Int: NSTextBlock] = [:]
     private var gaps: [Int: NSTextBlock] = [:]
-    private var tables: [Int: NSTextTable] = [:]
+    private var tables: [Int: MarkdownTable] = [:]
     private let leading: CGFloat
 
     init(theme: NativeTextTheme, face: NSFont?) {
@@ -730,17 +734,17 @@ private struct Styler {
         return rule
     }
 
+    func measure(_ text: NSAttributedString, in cell: Block.Cell) { tables[cell.table]?.measure(text, column: cell.column) }
+
     private mutating func cell(_ cell: Block.Cell, margin: CGFloat, indent: CGFloat) -> NSTextTableBlock {
         let table = tables[cell.table] ?? {
-            let table = NSTextTable()
-            table.numberOfColumns = cell.columns
-            table.collapsesBorders = true
-            table.hidesEmptyCells = false
+            let table = MarkdownTable(columns: cell.columns, zoom: theme.zoom)
             table.setWidth(margin, type: .absoluteValueType, for: .margin, edge: .minY)
             table.setWidth(indent, type: .absoluteValueType, for: .margin, edge: .minX)
             return table
         }()
         tables[cell.table] = table
+        table.rows = max(table.rows, cell.row + 1)
         let block = NSTextTableBlock(table: table, startingRow: cell.row, rowSpan: 1, startingColumn: cell.column, columnSpan: 1)
         block.setWidth(1, type: .absoluteValueType, for: .border)
         block.setBorderColor(theme.ruleColor)

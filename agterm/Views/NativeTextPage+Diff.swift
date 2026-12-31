@@ -2,6 +2,31 @@ import AppKit
 import SwiftUI
 import agtermCore
 
+// MARK: - a picked file's changes
+
+extension NativeTextPage {
+    /// number gives the gutter the old and the new line numbers of `changes`.
+    func number(_ changes: ReviewDiff, _ document: NativeTextDocument) {
+        textView.largestNumber = document.places?.largestLine
+        textView.sides = { line in
+            guard changes.layout.rows.indices.contains(line) else { return nil }
+            let numbers = changes.numbers(of: line)
+            return (numbers.old, numbers.new, changes.layout.rows[line].kind)
+        }
+    }
+
+    /// resume reports again what the page holds, once it is back from behind another one with its id.
+    func resume() {
+        if !query.isEmpty, let revision = sink?.setTextSearch(id, query: query) {
+            searchRevision = revision
+            reportSearch()
+        }
+        if let expanded = bar.expanded { sink?.setTextExpand(id, expanded: expanded) }
+        if document?.isDiff == true { reportChanges() }
+        showFile()
+    }
+}
+
 // MARK: - reviewed diff
 
 /// A reviewed diff shows one file at a time. The document holds every file's lines, and the view the ones of the open file
@@ -271,6 +296,17 @@ extension NativeTextBody {
         return page?.cards?.strips(in: NSRect(x: page?.visibleArea.minX ?? 0, y: point.y, width: 1, height: 1)).first { $0.strip.opens }?.strip
     }
 
+    func pointsAtStrip(_ event: NSEvent, covered: Bool) -> Bool {
+        hotStrip = covered ? nil : strip(at: convert(event.locationInWindow, from: nil))
+        if hotStrip != nil { NSCursor.pointingHand.set() }
+        return covered || hotStrip != nil
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        hotStrip = nil
+    }
+
     func drawStrips(in rect: NSRect) {
         guard let page, let cards = page.cards else { return }
         let theme = page.theme
@@ -326,6 +362,7 @@ struct NativeReviewFiles: View {
 
     let model: NativeTextBarModel
     @State private var hovered: Int?
+    private let rows = ListRows.shared
 
     private static let keys = [("tab", "files or text"), ("J K", "next, previous file"), ("] [", "next, previous change"), ("v", "changes only"),
                                ("a", "note on the line"), ("c", "note on the change"), ("A", "note on the file"), ("n p", "next, previous note"),
@@ -344,38 +381,40 @@ struct NativeReviewFiles: View {
             }
             if model.keysShown { keys }
         }
-        .font(.system(size: 12))
+        .font(.system(size: rows.fontSize))
         .foregroundStyle(model.foreground)
         .background(model.foreground.opacity(0.04))
         .background(model.background)
-        .overlay(alignment: .trailing) { Rectangle().fill(model.filesFocused ? model.accent : model.rule).frame(width: model.filesFocused ? 2 : 1) }
+        .overlay(alignment: .trailing) { Rectangle().fill(model.rule).frame(width: 1) }
         .accessibilityIdentifier("review.files")
     }
 
     private func line(_ row: Row) -> some View {
         let isOpen = row.index == model.openFile
         return Button {
+            model.page?.taken?()
             model.page?.review?.focusPage()
             model.page?.openFile(row.index)
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(row.status.rawValue).font(.system(size: 11, weight: .bold, design: .monospaced)).foregroundStyle(color(of: row.status))
+                Text(row.status.rawValue).font(.system(size: rows.small, weight: .bold, design: .monospaced)).foregroundStyle(color(of: row.status))
                 (Text(row.folder).foregroundStyle(model.foreground.opacity(0.5)) + Text(row.name)).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 0)
                 if row.notes > 0 {
-                    HStack(spacing: 2) { Image(systemName: "pencil"); Text("\(row.notes)").monospacedDigit() }
-                        .font(.system(size: 11)).foregroundStyle(model.warning)
+                    HStack(spacing: 3) { Image(systemName: "text.bubble"); Text("\(row.notes)").monospacedDigit() }
+                        .font(.system(size: rows.small)).foregroundStyle(model.warning)
                         .accessibilityLabel(row.notes == 1 ? "1 note" : "\(row.notes) notes")
                 }
             }
             .padding(.horizontal, 10)
-            .frame(height: 22)
+            .frame(height: rows.height)
             .background(isOpen ? (model.filesFocused ? model.accent.opacity(0.35) : model.foreground.opacity(0.16))
                 : hovered == row.index ? model.foreground.opacity(0.07) : .clear)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .focusable(false)
+        .pointer(.pointingHand)
         .onHover { hovered = $0 ? row.index : hovered == row.index ? nil : hovered }
         .toolTip(([row.path] + row.facts).joined(separator: "\n"), isShown: model.toolTipsShown)
         .accessibilityAddTraits(isOpen ? .isSelected : [])
@@ -401,7 +440,7 @@ struct NativeReviewFiles: View {
                 }
             }
         }
-        .font(.system(size: 11))
+        .font(.system(size: rows.small))
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay(alignment: .top) { Rectangle().fill(model.rule).frame(height: 1) }

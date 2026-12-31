@@ -53,6 +53,17 @@ paths:
   An instance not serving its socket (refused, or its bind failed) can still nap, about 70 to 95 s after it is hidden.
 - `scripts/run.sh` activates an existing instance instead of loading a rebuild. Use a distinct isolated
   launch for current code.
+- Eugene keeps the deployed agterm on its own macOS desktop, and a Debug window belongs there, never on the desktop he is
+  using for something else.
+  Open one only while a window of the deployed agterm is on screen: this prints how many are.
+  If the count is zero, wait and rerun the check before launching.
+  The Debug bundle id is pinned to that desktop in `com.apple.spaces`, which is not proven to place its windows.
+  ```bash
+  osascript -l JavaScript -e 'ObjC.import("CoreGraphics"); ObjC.import("AppKit");
+    var pids = ObjC.unwrap($.NSRunningApplication.runningApplicationsWithBundleIdentifier("com.umputun.agterm")).map(a => a.processIdentifier);
+    ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly, 0)))
+      .filter(w => pids.includes(w.kCGWindowOwnerPID) && w.kCGWindowLayer == 0).length'
+  ```
 - Stop an isolated Live-mode Debug instance and its daemons before rebuilding the same DerivedData.
   Rewriting the bundle's `zmx` or `agterm-session-host` under running daemons can trigger
   `SIGKILL (Code Signature Invalid)`; the reports go to `~/Library/Logs/DiagnosticReports/`.
@@ -63,7 +74,8 @@ paths:
 - `make deploy` signs with the keychain's Developer ID through `scripts/sign.sh`, as `release.sh` does, and installs
   ad-hoc without one. The Accessibility and Screen Recording grants a released build earned require that team
   signature, so an ad-hoc deploy fails them with `Failed to match existing code requirement` though the toggles
-  show on. tccd checks the bundle on disk, so a signed redeploy satisfies them at once, with no relaunch.
+  show on. tccd checks the bundle on disk, so a signed redeploy satisfies them at once for agterm itself; a Live pane
+  needs one relaunch, which refreshes the copy its host runs from (`windows.md`, Live session host).
   A signed deploy needs Apple's timestamp server; unreachable, signing fails before the installed app is touched.
 - A Debug build launched with `AGTERM_STATE_DIR` unset or empty adopts
   `~/Library/Application Support/agterm-debug` (`DebugStateDirectory`), exporting it so its shells and
@@ -96,6 +108,8 @@ paths:
   It covers push alerts too: the relay enrolls ad-hoc builds (category 5, `push-relay/src/index.js`).
   Pass `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` on the archive so `devicectl device info apps` shows
   which build the phone runs.
+  An `xcodebuild` run that finds the account's keychain login missing removes the account from Xcode, and the export
+  fails with `No Accounts`: Eugene signs in again in Xcode ▸ Settings ▸ Apple Accounts, and the export then works.
   When the command-line export fails with `No Accounts` (DVTDeveloperAccountManager logs `missing Xcode-Username`)
   while Xcode ▸ Settings ▸ Accounts shows the team, `open -a Xcode <archive>` and Eugene exports it from
   Organizer ▸ Distribute App ▸ Release Testing; install that .ipa.

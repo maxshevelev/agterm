@@ -20,7 +20,7 @@ final class AppActions {
     var quickTerminal: QuickTerminalController { .shared }
 
     /// The frontmost window's zoom controller; `WindowContentView` renders its target above the chrome.
-    private var frontmostTerminalZoom: TerminalZoomController? {
+    var frontmostTerminalZoom: TerminalZoomController? {
         TerminalZoomRegistry.shared.controller(for: library.activeWindowID)
     }
 
@@ -444,6 +444,7 @@ final class AppActions {
     var hooksEditOverlaySession: UUID?
     weak var remoteAttacher: (any RemoteAttaching)?
     weak var companionDuplicator: (any CompanionDuplicating)?
+    weak var filesOpener: (any FilesOpening)?
 
     /// Open `hooks.conf` in the user's editor in a 95% overlay over the active session, exactly like
     /// `editKeymap`; exiting reloads the hooks.
@@ -821,9 +822,10 @@ final class AppActions {
         store.toggleSidebarVisible()
     }
 
-    /// Focus a pane of the active session's split: `.split` -> right, anything else -> left/primary; no-op with no split.
+    /// focusPane moves the focus in the panel on screen, else in the active session's split: `.split` -> right, anything else -> left/primary.
     func focusPane(_ pane: PaneRole) {
-        guard uiActionsEnabled else { return }
+        guard Action.focusLeftPane.isEnabled(in: actionContext) else { return }
+        if let owner = panelOwner { return focusPanelPane(second: pane == .split, of: owner) }
         guard let session = store?.activeSession else { return }
         setSplitFocus(pane == .split, of: session)
     }
@@ -898,12 +900,14 @@ final class AppActions {
     func decreaseFontSize() { resizeFont("decrease_font_size:1") }
     func resetFontSize() { resizeFont("reset_font_size") }
 
-    // a page owning the keys zooms the pages instead: `focusedSurface()` would fall back to the terminal the
+    // a page owning the keys takes the step instead: `focusedSurface()` would fall back to the terminal the
     // page hides. An open dashboard hides every page, so it keeps the terminal behavior.
     private func resizeFont(_ action: String) {
         let session = frontmostDashboard?.isOpen == true ? nil : store?.activeSession
-        if Self.htmlPageOwnsKeys(responder: NSApp.keyWindow?.firstResponder, session: session) {
-            settingsModel?.stepHtmlOverlayZoom(action)
+        let responder = NSApp.keyWindow?.firstResponder
+        if Self.htmlPageOwnsKeys(responder: responder, session: session) {
+            guard let page = HtmlOverlayRegistry.shared.overlay(holding: responder) ?? session?.topmostHtmlOverlay else { return }
+            settingsModel?.stepZoom(action, of: page)
             return
         }
         focusedSurface()?.performBindingAction(action)

@@ -26,13 +26,13 @@ extension RemoteAttachLines {
 /// PanePlaces is where a row's panes are on screen; the axis of a hidden split places nothing.
 @MainActor
 private struct PanePlaces: Equatable {
-    let primary: UUID
+    let primary: UUID?
     let split: UUID?
     let shownAxis: SplitAxis?
 
     init(_ session: Session) {
-        primary = session.paneIdentity
-        split = session.splitPaneIdentity
+        primary = session.terminalIdentity
+        split = session.openSplitIdentity
         shownAxis = session.isSplit ? session.splitAxis : nil
     }
 }
@@ -54,7 +54,7 @@ extension AppStore {
             }
             arrangeMappedPair(session, as: layout)
         }
-        return [session.splitPaneIdentity, session.paneIdentity].compactMap { $0 }.filter {
+        return [session.splitPaneIdentity, session.terminalIdentity].compactMap { $0 }.filter {
             canCloseRemovedRemotePane($0, forSession: id)
         }
     }
@@ -150,13 +150,10 @@ extension AppStore {
         session.remotePresentation?.binding = binding.adding(local: local, daemon: daemon)
         session.remotePresentation?.splitRequests = [:]
         session.remotePresentation?.splitGrant = nil
-        session.hasSplit = true
-        session.splitFocused = requested
-        session.splitPaneIdentity = local
-        session.splitAxis = layout.axis.flatMap(SplitAxis.init(rawValue:)) ?? .leftRight
-        session.splitInitialCommand = attach.paneAttach(origin, daemon: daemon, local: local, claim: requested)
-        session.splitCommandWait = true
-        session.isSplit = layout.shown
+        let command = attach.paneAttach(origin, daemon: daemon, local: local, claim: requested)
+        let terminal = TerminalBlock(id: local, initialCommand: command, commandWait: true)
+        session.split.install(terminal, shown: layout.shown, axis: layout.axis.flatMap(SplitAxis.init(rawValue:)) ?? .leftRight,
+                              focused: requested)
         returnRemoteStatus(to: local, of: session)
         if layout.shown { emitPaneVisibility(.paneSplit, session: session, shown: true) }
         save()
@@ -228,7 +225,7 @@ extension AppStore {
         session.remoteConnectionRevision += 1
         withdrawRemoteReplicas(of: session)
         if session.scratchFollowsOrigin, session.scratchDaemon != nil { dropOriginScratch(of: session) }
-        return [session.splitPaneIdentity, session.paneIdentity].compactMap { $0 }.filter {
+        return [session.splitPaneIdentity, session.terminalIdentity].compactMap { $0 }.filter {
             canCloseRemovedRemotePane($0, forSession: id)
         }
     }
@@ -240,7 +237,7 @@ extension AppStore {
               let remote = state.binding.remotePane(forLocal: local),
               state.originEnded || state.layout.map({ !$0.panes.contains(remote) }) == true else { return false }
         // ordinary primary close would discard a local split that has not produced its surface yet
-        if local == session.paneIdentity, let split = session.splitPaneIdentity,
+        if local == session.paneIdentity, let split = session.openSplitIdentity,
            state.binding.remotePane(forLocal: split) == nil, session.splitSurface?.isRealized != true { return false }
         return true
     }

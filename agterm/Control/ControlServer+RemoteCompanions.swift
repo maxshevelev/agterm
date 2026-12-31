@@ -24,6 +24,7 @@ enum RemoteCompanionRequest {
 
     /// tooOld words the error for an origin whose CLI refused the command line.
     func tooOld(on host: String) -> String {
+        if case .page(let options) = self, options.ctrlTab { return "the agterm on \(host) is too old for --ctrl-tab" }
         if case .page(let options) = self, options.acceptFiles { return "the agterm on \(host) is too old for --accept-files" }
         if case .page(let options) = self, options.page?.markdownPath != nil {
             return "the agterm on \(host) is too old for --markdown with --companion"
@@ -63,11 +64,11 @@ enum RemoteCompanionRequest {
             if let grantRoot { arguments += ["--cwd", grantRoot] }
         case .url(let url): arguments += ["--url", url.absoluteString]
         case .markdown(let path): arguments += ["--markdown", path]
-        case .replica, .image, .text, .document, .pdf, .unreadable, .review, nil: break
+        case .replica, .image, .text, .document, .pdf, .files, .unreadable, .review, nil: break
         }
         let flags: [(Bool, String)] = [(options.navigation, "--navigation"), (options.javascript, "--js"),
                                        (options.acceptFiles, "--accept-files"), (options.chromeless, "--chromeless"), (options.persistent, "--persistent"),
-                                       (options.browse, "--browse")]
+                                       (options.browse, "--browse"), (options.ctrlTab, "--ctrl-tab")]
         arguments += flags.filter(\.0).map(\.1)
         if let color = options.backgroundColor { arguments += ["--background-color", color] }
         return arguments
@@ -388,6 +389,7 @@ extension ControlServer {
         channel.start(serve, launcher: pageLauncher)
         if select, store === library.activeStore { actions.focusActiveSession() }
         return ControlResponse(ok: true, result: ControlResult(id: row.id.uuidString, pageID: local.uuidString,
+                                                               originPageID: origin.uuidString,
                                                                parent: parent?.uuidString))
     }
 

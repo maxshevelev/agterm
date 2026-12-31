@@ -522,6 +522,8 @@ public struct PresentationAppearance: Codable, Equatable, Sendable {
     /// colors are `#rrggbb`, except `cursor`: a raw ghostty color value, nil when unset or drawn in the cell's colors.
     public var foreground: String?
     public var background: String?
+    /// sidebarBackground is the origin's sidebar color, nil from an origin that does not send it.
+    public var sidebarBackground: String?
     public var cursor: String?
     /// palette holds the first 16 palette colors.
     public var palette: [String]
@@ -535,10 +537,11 @@ public struct PresentationAppearance: Codable, Equatable, Sendable {
     public static let empty = PresentationAppearance(foreground: nil, background: nil, cursor: nil, palette: [],
                                                      cursorStyle: nil, cursorBlink: nil)
 
-    public init(foreground: String?, background: String?, cursor: String?, palette: [String], cursorStyle: String?,
-                cursorBlink: Bool?) {
+    public init(foreground: String?, background: String?, sidebarBackground: String? = nil, cursor: String?,
+                palette: [String], cursorStyle: String?, cursorBlink: Bool?) {
         self.foreground = foreground
         self.background = background
+        self.sidebarBackground = sidebarBackground
         self.cursor = cursor
         self.palette = palette
         self.cursorStyle = cursorStyle
@@ -699,6 +702,10 @@ public struct PresentationFrame: Equatable, Sendable {
         case overlayResize(PresentationOverlayChange)
         /// The viewer closed its surface, which frees a slot held only for a `--wait` surface.
         case overlayClosed(PresentationOverlayChange)
+        /// panelRequest, and the state that follows it, go only to a viewer listing the kind.
+        case panelRequest(PresentationSessionPanel)
+        case panelState(PresentationPanelUpdate)
+        case panelTyped(PresentationPanelTyped)
         case pageRequest(PresentationPage)
         /// pageRejected: the presenter cannot show the page, so the origin ends it without waiting for a claim.
         case pageRejected(PresentationPageChange)
@@ -715,6 +722,9 @@ public struct PresentationFrame: Equatable, Sendable {
         case linkClick(PresentationLinkClick)
         /// linkRefused: the origin did not open a forwarded click.
         case linkRefused(PresentationLinkRefusal)
+        /// folderOpen: the viewer's Files key, for the origin to open the folder the named pane works in on that viewer;
+        /// answered by `linkRefused` when it does not.
+        case folderOpen(PresentationFolderOpen)
         /// linkSnapshot: the origin offers the file a forwarded click resolved to, for an `open` rule or a save on the
         /// viewer.
         case linkSnapshot(PresentationLinkSnapshot)
@@ -775,6 +785,9 @@ public struct PresentationFrame: Equatable, Sendable {
             case .overlayClose: return "overlay.close"
             case .overlayResize: return "overlay.resize"
             case .overlayClosed: return "overlay.closed"
+            case .panelRequest: return "overlay.session"
+            case .panelState: return "overlay.session.state"
+            case .panelTyped: return "overlay.session.typed"
             case .pageRequest: return "page.request"
             case .pageRejected: return "page.rejected"
             case .pageClose: return "page.close"
@@ -787,6 +800,7 @@ public struct PresentationFrame: Equatable, Sendable {
             case .statusClear: return "status.clear"
             case .statusSeen: return "status.seen"
             case .linkRefused: return "link.refused"
+            case .folderOpen: return "folder.open"
             case .linkSnapshot: return "link.snapshot"
             case .pendingChunk: return "pending.chunk"
             case .pendingCommit: return "pending.commit"

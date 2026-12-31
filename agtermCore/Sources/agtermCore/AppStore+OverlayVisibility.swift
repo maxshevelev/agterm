@@ -8,6 +8,8 @@ extension AppStore {
     @discardableResult
     public func setOverlaysHidden(_ sessionID: UUID, pane: OverlayPane?, hidden: Bool) -> OverlayVisibilityFailure? {
         guard let session = session(withID: sessionID) else { return .unknownSession }
+        // a panel on another Mac covers this session's other overlays, which must not change under it
+        if pane == nil, session.remoteOverlays.slot(nil)?.panel != nil { return session.overlayVisibilityRefusal(nil) }
         let slots = session.hideableOverlaySlots(pane)
         let pages = session.remotePageSlots(pane)
         guard !slots.isEmpty || !pages.isEmpty else { return session.overlayVisibilityRefusal(pane) }
@@ -59,8 +61,11 @@ extension AppStore {
     /// hideHtmlOverlay hides page `id` from its own strip with a page's scope: a pane page hides its pane,
     /// a session-wide page the session's overlays. False once the page left its slot.
     @discardableResult public func hideHtmlOverlay(_ id: UUID) -> Bool {
-        guard let slot = htmlOverlaySlot(id) else { return false }
-        return setOverlaysHidden(slot.session.id, pane: slot.pane, hidden: true) == nil
+        htmlPagePlace(id).map { hidePage(at: $0) } ?? false
+    }
+
+    func hidePage(at place: HtmlPagePlace) -> Bool {
+        setOverlaysHidden(place.session.id, pane: place.placement.pane, hidden: true) == nil
     }
 
     func hiddenOverlaysNode(_ session: Session) -> [String]? {

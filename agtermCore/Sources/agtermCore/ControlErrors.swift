@@ -3,6 +3,9 @@
 public enum OverlayResultError {
     public static let stillRunning = "overlay still running"
     public static let noResult = "no overlay result"
+    public static let slotTaken = "overlay already open"
+    /// noViewer answers a headless origin with no Mac attached to draw the overlay.
+    public static let noViewer = "no connected Mac to show the overlay"
     /// An overlay a viewer showed that ended without an exit code: `launch-failed`, `canceled`, `unknown`.
     public static func ended(_ outcome: String) -> String { "overlay ended: \(outcome)" }
     /// The overlay runs on another Mac's surface, so this Mac has nothing to read or copy.
@@ -31,6 +34,18 @@ public enum OverlayHudError {
     /// would hand a caller back the text it wrote rather than a program's output, and the slot being
     /// occupied is not enough to tell the two apart.
     public static let noRead = "no overlay to read: the slot holds a hud"
+}
+
+/// SessionPanelError holds the error strings for a session shown in another one's overlay slot.
+public enum SessionPanelError {
+    public static let options = "session.overlay.open: --session takes only a size, --title-bar and --follow"
+    public static let titleBarWithoutSession = "session.overlay.open: --title-bar requires --session"
+    public static let itself = "session.overlay.open: a session cannot be shown over itself"
+    public static let noPanes = "session.overlay.open: that session has no running Live panes to show"
+    public static let oldViewer = "session.overlay.open: the Mac showing this session is too old to show a session panel"
+    public static let thirdHost = "session.overlay.open: a session attached from another host can be shown only on this Mac"
+    public static let onePane = "panel has one pane"
+    public static let noResult = "session.overlay.result: a session panel has no result"
 }
 
 /// BrowserClearError holds the reasons the saved browser store cannot be cleared or opened right now.
@@ -68,7 +83,8 @@ public enum OverlayHtmlError {
     public static let browseRequiresURL = "session.overlay.open: --browse requires --url"
     public static let escRequiresURL = "session.overlay.open: --esc requires --url"
     public static let escValue = "session.overlay.open: --esc must be close or hide"
-    public static let oneSource = "session.overlay.open takes one of a command, --html, --url, --image, --markdown, --text or --pdf"
+    public static let ctrlTabRequiresJS = "session.overlay.open: --ctrl-tab requires --js"
+    public static let oneSource = "session.overlay.open takes one of a command, --html, --url, --image, --markdown, --text, --pdf or --folder"
     /// imageOptions: a picture page runs no script, navigates nowhere and reads only its own file.
     public static let imageOptions =
         "session.overlay.open: --image takes no --wait, --cwd, --navigation, --js, --accept-files, --chromeless, --persistent or --browse"
@@ -86,6 +102,22 @@ public enum OverlayHtmlError {
         "session.overlay.open: --pdf takes no --wait, --cwd, --navigation, --js, --accept-files, --chromeless, --persistent or --browse"
     public static let pdfNotAbsolute = "session.overlay.open: --pdf must be an absolute path"
     public static let pdfType = "session.overlay.open: --pdf must be a .pdf file"
+    public static let folderOptions =
+        "session.overlay.open: --folder takes no --wait, --cwd, --navigation, --js, --accept-files, --chromeless, --persistent or --browse"
+    public static let folderNotAbsolute = "session.overlay.open: --folder must be an absolute path"
+    /// folderTooBroad: the same bound a file grant has.
+    public static let folderTooBroad = "the folder must not be / or the home directory"
+    public static func folderMissing(_ path: String) -> String { "no such folder: \(path)" }
+    public static let folderUnread = "the folder cannot be read"
+    public static func folderUnreadable(_ path: String) -> String { "unreadable folder: \(path)" }
+    /// notFolder: `open-file` picks a file in a tree, which only a folder page has.
+    public static let notFolder = "the overlay is not a folder page"
+    public static func notInFolder(_ path: String) -> String { "no such file in the folder shown: \(path)" }
+    /// folderMoved: the user picked something else, or closed the page, before the command was done.
+    public static let folderMoved = "the page was changed meanwhile"
+    public static let noFolderReview = "the page is not a review of a folder"
+    public static let folderWithoutGit = "the folder is not in a git repository"
+    public static let folderRemote = "the Mac or phone showing this session cannot show a folder (update agterm there)"
     public static let lineWithoutText = "session.overlay.open: --line requires --text"
     public static let lineNotPositive = "session.overlay.open: --line must be 1 or more"
     public static let tailWithoutText = "session.overlay.open: --tail and --follow-file require --text"
@@ -147,6 +179,37 @@ public enum OverlayHtmlError {
     public static let invalidPageID = "invalid page id"
     /// unknownPage: no page with that id was opened, or its outcome aged out of the retained results.
     public static let unknownPage = "no such page"
+}
+
+/// Error messages shared by the dispatcher and the host for `session.overlay.call`.
+public enum OverlayCallError {
+    public static let noService = "no page with that id takes calls"
+    public static let remote = "the page is shown on another device"
+    public static let waitingForView = "the page is waiting for its web view"
+    public static let loading = "the page is still loading"
+    public static let loadFailed = "the page failed to load"
+    public static let gone = "the page closed or loaded another document"
+    public static let timeout = "no answer in time; the handler may still have done its work"
+    public static let failed = "the call failed"
+    public static let subframe = "requests from frames are refused"
+    public static let invalidRegistration = "invalid registration"
+    public static let duplicateMethod = "expose: a method is already registered"
+    public static let encodeParams = "params cannot be sent as JSON"
+
+    static let invalidTarget = "target must be a full page UUID"
+    static let missingMethod = "a method string is required"
+    static let invalidMethod = "method must be group.method"
+    static let unexpectedArguments = "only method and params are accepted"
+    static let invalidArguments = "args must be a JSON object"
+    static let invalidParams = "params must be a JSON object"
+    static let decodeParams = "params cannot be read as JSON"
+
+    static func unexpectedKey(_ key: String) -> String { "\(key) is not accepted" }
+    public static func noMethod(_ method: String) -> String { "the page has no method \(method)" }
+    public static func invalidAnswer(_ method: String) -> String { "\(method) answered a value that is not JSON" }
+    public static func pageBusy(_ limit: Int) -> String { "the page has \(limit) calls waiting" }
+    public static func serverBusy(_ limit: Int) -> String { "\(limit) page calls are already waiting" }
+    public static func tooLarge(_ limit: Int) -> String { "the reply is larger than \(limit) bytes" }
 }
 
 /// Error strings for `session.overlay.hide|show|toggle` and for opening into a slot whose overlay is hidden.

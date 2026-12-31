@@ -6,6 +6,44 @@ import Testing
 struct AppStorePaneTests {
     // MARK: - split panes
 
+    @Test func aNewSplitHasItsLaunchWhenAnnouncedAndSaved() throws {
+        weak var row: Session?
+        var events: [String?] = []
+        let store = makeStore { event in
+            guard event.kind == .paneSplit else { return }
+            events.append(event.payload.status)
+            #expect(row?.splitInitialCommand == "ssh split-host")
+            #expect(row?.splitCommandWait == true)
+            #expect(row?.splitFocused == false)
+        }
+        let session = try #require(store.addSession(toWorkspace: store.addWorkspace(name: "work").id, cwd: "/a"))
+        row = session
+        #expect(store.openSplit(session.id, command: "ssh split-host", wait: true, cwd: "/b", axis: .topBottom, focusesNewSplit: false))
+        #expect(events == ["shown"])
+        let saved = try #require(store.persistence.load().workspaces.flatMap(\.sessions).first { $0.id == session.id })
+        #expect(saved.splitInitialCommand == "ssh split-host")
+        #expect(saved.splitCommandWait == true)
+        #expect(saved.splitCwd == "/b")
+        #expect(saved.splitAxis == .topBottom)
+    }
+
+    @Test func openingASplitCannotReplaceAnOccupiedSlot() throws {
+        let store = makeStore()
+        let session = try #require(store.addSession(toWorkspace: store.addWorkspace(name: "work").id, cwd: "/a"))
+        session.splitInitialCommand = "ssh original"
+        let id = try #require(session.splitPaneIdentity)
+        #expect(!store.openSplit(session.id, command: "other"))
+        #expect(!session.hasSplit)
+        store.setSplitVisibility(session.id, shown: true)
+        #expect(!store.openSplit(session.id, command: "other"))
+        store.setSplitVisibility(session.id, shown: false)
+        #expect(!store.openSplit(session.id, command: "other", axis: .topBottom))
+        #expect(!session.isSplit)
+        #expect(session.splitAxis == .leftRight)
+        #expect(session.splitPaneIdentity == id)
+        #expect(session.splitInitialCommand == "ssh original")
+    }
+
     /// `restore.capture` can fill the split capture slot mid-run, so closing the split has to drop it: left
     /// behind, a later re-split makes `isSplit` true again and the next launch arms the dead pane's command.
     @Test func closeSplitDropsTheCapturedSplitCommand() {
@@ -34,7 +72,6 @@ struct AppStorePaneTests {
         session.splitCwd = "/var/log"
         session.splitRatio = 0.7
         session.splitAxis = .topBottom
-        session.splitPaneIdentity = UUID()
         store.closeSplit(session.id)
         #expect(session.isSplit == false)
         #expect(session.hasSplit == false)
@@ -76,6 +113,8 @@ struct AppStorePaneTests {
         let ws = store.addWorkspace(name: "work")
         let session = store.addSession(toWorkspace: ws.id, cwd: "/a")!
         let primary = SpySurface(); session.surface = primary
+        let splitIdentity = UUID()
+        session.createSplitTerminal(id: splitIdentity)
         let split = SpySurface(); session.splitSurface = split
         session.isSplit = true
         session.hasSplit = true
@@ -86,8 +125,6 @@ struct AppStorePaneTests {
         session.splitRatio = 0.3
         session.initialCommand = "ssh host" // a --command primary whose command has now exited
         let primaryIdentity = session.paneIdentity
-        let splitIdentity = UUID()
-        session.splitPaneIdentity = splitIdentity
         store.closePrimaryPane(session.id)
         #expect(store.session(withID: session.id) != nil)
         #expect(primary.teardownCount == 1)
@@ -119,6 +156,7 @@ struct AppStorePaneTests {
         let ws = store.addWorkspace(name: "work")
         let session = store.addSession(toWorkspace: ws.id, cwd: "/a")!
         session.surface = SpySurface()
+        session.createSplitTerminal()
         session.splitSurface = SpySurface()
         session.isSplit = true
         session.hasSplit = true
@@ -141,6 +179,7 @@ struct AppStorePaneTests {
         let ws = store.addWorkspace(name: "work")
         let session = store.addSession(toWorkspace: ws.id, cwd: "/a")!
         let primary = SpySurface(); session.surface = primary
+        session.createSplitTerminal()
         let firstSplit = SpySurface(); session.splitSurface = firstSplit
         session.isSplit = true
         session.hasSplit = true
@@ -148,6 +187,7 @@ struct AppStorePaneTests {
         store.closePrimaryPane(session.id)                 // primary exits → firstSplit promoted into main
         #expect(session.surface === firstSplit)
         #expect(session.splitSurface == nil)
+        session.createSplitTerminal()
         let secondSplit = SpySurface(); session.splitSurface = secondSplit
         session.isSplit = true
         session.hasSplit = true
@@ -167,6 +207,7 @@ struct AppStorePaneTests {
         let ws = store.addWorkspace(name: "work")
         let session = store.addSession(toWorkspace: ws.id, cwd: "/a")!
         session.surface = SpySurface()
+        session.createSplitTerminal()
         session.splitSurface = SpySurface()
         session.isSplit = true
         session.hasSplit = true
@@ -189,6 +230,7 @@ struct AppStorePaneTests {
         let session = store.addSession(toWorkspace: ws.id, cwd: "/a")!
         let (left, right) = (SpySurface(), SpySurface())
         session.surface = left
+        session.createSplitTerminal()
         session.splitSurface = right
         session.isSplit = true
         session.hasSplit = true
@@ -207,6 +249,7 @@ struct AppStorePaneTests {
         let ws = store.addWorkspace(name: "work")
         let session = store.addSession(toWorkspace: ws.id, cwd: "/a")!
         session.surface = SpySurface()
+        session.createSplitTerminal()
         session.splitSurface = SpySurface()
         session.isSplit = true
         session.hasSplit = true
@@ -381,6 +424,7 @@ struct AppStorePaneTests {
         // an actual PROMOTED SURVIVOR: split, exit the primary (survivor promotes), then the still-.right-baked
         // hook fires the next status — the reviewer's exact scenario.
         let session = store.addSession(toWorkspace: ws.id, cwd: "/a")!
+        session.createSplitTerminal()
         session.surface = SpySurface(); session.splitSurface = SpySurface()
         session.isSplit = true; session.hasSplit = true
         store.closePrimaryPane(session.id) // primary exits → survivor promoted, hasSplit/splitSurface cleared
@@ -445,7 +489,6 @@ struct AppStorePaneTests {
         let store = makeStore()
         let row = try addAttachedRow(to: store, workspace: store.addWorkspace(name: "work").id)
         row.hasSplit = true
-        row.splitPaneIdentity = UUID()
         func blocked(at stamp: Double) -> PresentationStatus {
             PresentationStatus(status: .blocked, blink: false, color: nil, shape: nil, pane: nil, changedAt: stamp)
         }

@@ -73,7 +73,7 @@ struct HtmlBridgeTests {
     }
 
     @Test(arguments: ["zmx.present", "catalog.subscribe", "session.overlay.job.run", "session.overlay.page.serve", "zmx.reset",
-                      "session.overlay.page", "insert", "insert.submit"])
+                      "session.overlay.page", "session.overlay.call", "insert", "insert.submit"])
     func refusedCommandsNeverReachDispatch(_ cmd: String) {
         guard case .failure(let error) = build(#"{"cmd":"\#(cmd)"}"#) else { Issue.record("\(cmd) must be refused"); return }
         #expect(error.message == HtmlBridgeError.unsupported(cmd).message)
@@ -114,7 +114,8 @@ struct HtmlBridgeTests {
                      #"{"cmd":"session.close","args":{"targets":["9C41",""]}}"#,
                      #"{"cmd":"pick.open","target":"active"}"#, #"{"cmd":"session.new","args":{"after":"active"}}"#,
                      #"{"cmd":"msg.send","args":{"body":"x","recipients":["active:left"]}}"#,
-                     #"{"cmd":"session.companion.move","target":"9C41","args":{"parent":"active"}}"#] {
+                     #"{"cmd":"session.companion.move","target":"9C41","args":{"parent":"active"}}"#,
+                     #"{"cmd":"session.overlay.open","target":"9C41","args":{"session":"active"}}"#] {
             guard case .failure(.unnamedSession) = phone(json) else { Issue.record("must be refused: \(json)"); continue }
         }
         for json in [#"{"cmd":"surface.zoom"}"#, #"{"cmd":"surface.zoom","target":""}"#, #"{"cmd":"surface.cursor","target":" "}"#] {

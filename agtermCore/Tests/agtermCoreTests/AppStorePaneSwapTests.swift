@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import Testing
 @testable import agtermCore
 
@@ -21,10 +22,9 @@ struct AppStorePaneSwapTests {
         let split = SpySurface(paneToken: "split")
         let leftOverlay = SpySurface(paneToken: "overlay-left")
         let rightOverlay = SpySurface(paneToken: "overlay-right")
+        session.createSplitTerminal()
         session.surface = primary
         session.splitSurface = split
-        session.paneIdentity = UUID(uuidString: "11111111-1111-1111-1111-111111111111")!
-        session.splitPaneIdentity = UUID(uuidString: "22222222-2222-2222-2222-222222222222")!
         session.isSplit = false
         session.hasSplit = true
         session.splitAxis = .topBottom
@@ -65,13 +65,14 @@ struct AppStorePaneSwapTests {
     @Test func swapExchangesEveryPaneFieldAndKeepsLayout() {
         let fixture = makeSeededSession()
         let session = fixture.session
+        let (left, right) = (session.paneIdentity, session.splitPaneIdentity)
 
         #expect(fixture.store.swapPanes(session.id) == nil)
 
         #expect(session.surface === fixture.split)
         #expect(session.splitSurface === fixture.primary)
-        #expect(session.paneIdentity == UUID(uuidString: "22222222-2222-2222-2222-222222222222"))
-        #expect(session.splitPaneIdentity == UUID(uuidString: "11111111-1111-1111-1111-111111111111"))
+        #expect(session.paneIdentity == right)
+        #expect(session.splitPaneIdentity == left)
         #expect(session.currentCwd == "/live-right")
         #expect(session.splitCwd == "/live-left")
         #expect(session.initialSplitCwd == "/live-left")
@@ -111,8 +112,103 @@ struct AppStorePaneSwapTests {
         #expect(session.savedForegroundCommand(of: .right) == nil)
     }
 
+    // the app's overlay surface reports its exit from teardown, to the pane holding it, else the one it opened on
+    @Test(arguments: [true, false]) func aClosedPanesOverlayExitNeverReachesTheSurvivor(closesLeft: Bool) {
+        let fixture = makeSeededSession()
+        let (store, session) = (fixture.store, fixture.session)
+        for (surface, opened) in [(fixture.leftOverlay, OverlayPane.left), (fixture.rightOverlay, OverlayPane.right)] {
+            surface.onTeardown = { [weak store, weak session, weak surface] in
+                guard let store, let session, let surface else { return }
+                store.recordPaneOverlayExit(session.id, pane: session.paneOverlayRole(of: surface) ?? opened, code: 1)
+            }
+        }
+        #expect(store.swapPanes(session.id) == nil)
+
+        if closesLeft { store.closePrimaryPane(session.id) } else { store.closeSplit(session.id) }
+
+        let (closed, survivor) = closesLeft ? (fixture.rightOverlay, fixture.leftOverlay) : (fixture.leftOverlay, fixture.rightOverlay)
+        #expect(closed.teardownCount == 1)
+        #expect(survivor.teardownCount == 0)
+        #expect(session.leftOverlaySurface === survivor)
+        #expect(session.leftOverlayExitCode == (closesLeft ? 7 : 9))
+        #expect(session.openPaneOverlays == [.left])
+
+        #expect(store.closePaneOverlay(session.id, pane: .left))
+        #expect(survivor.teardownCount == 1)
+        #expect(session.leftOverlaySurface == nil)
+        #expect(session.leftOverlayExitCode == 1)
+    }
+
+    @Test func anOverlayOutlivesItsPanesTerminalAndItsExitCodeLastsUntilTheNextOpen() throws {
+        let store = makeStore()
+        let session = try #require(store.addSession(toWorkspace: store.addWorkspace(name: "work").id, cwd: "/a"))
+        let surface = SpySurface()
+        #expect(store.openPaneOverlay(session.id, pane: .left, command: "htop") == nil)
+        session.leftOverlaySurface = surface
+        let opening = try #require(session.leftOverlay?.mountID)
+        surface.onTeardown = { [weak store, weak session, weak surface] in
+            guard let store, let session, let surface, let pane = session.paneOverlayRole(of: surface) else { return }
+            store.recordPaneOverlayExit(session.id, pane: pane, code: 5)
+        }
+
+        let replacement = UUID()
+        session.replacePrimaryTerminal(id: replacement)
+        #expect(session.paneIdentity == replacement)
+        #expect(session.leftOverlay?.mountID == opening)
+        #expect(session.leftOverlaySurface === surface)
+        #expect(surface.teardownCount == 0)
+        #expect(session.overlayResult(pane: .left).error == OverlayResultError.stillRunning)
+
+        #expect(store.closePaneOverlay(session.id, pane: .left))
+        #expect(surface.teardownCount == 1)
+        #expect(session.overlayResult(pane: .left).result?.exitCode == 5)
+
+        #expect(store.openPaneOverlay(session.id, pane: .left, command: "top") == nil)
+        #expect(session.leftOverlaySurface == nil)
+        #expect(session.leftOverlayExitCode == nil)
+        #expect(session.overlayResult(pane: .left).error == OverlayResultError.stillRunning)
+    }
+
+    @Test func overlayWritesWakeOnlyTheReadersOfThatOverlay() throws {
+        final class Woken: @unchecked Sendable { var names: Set<String> = [] }
+        let fixture = makeSeededSession()
+        let session = fixture.session
+        let woken = Woken()
+        withObservationTracking { _ = (session.paneIdentity, session.oscTitle, session.splitTitle) } onChange: { woken.names.insert("terminals") }
+        withObservationTracking { _ = session.leftOverlay } onChange: { woken.names.insert("left") }
+        withObservationTracking { _ = session.rightOverlay } onChange: { woken.names.insert("right") }
+
+        let replacement = SpySurface()
+        session.leftOverlaySurface = replacement
+        session.leftOverlayExitCode = 3
+        #expect(woken.names.isEmpty)
+
+        let opening = try #require(session.leftOverlay?.mountID)
+        session.setOverlayHidden(true, slot: .left)
+        #expect(woken.names == ["left"])
+        #expect(session.leftOverlay?.mountID == opening)
+        #expect(session.leftOverlaySurface === replacement)
+    }
+
+    @Test func replacingAnOverlayWithAnEqualOneDropsTheOldSurfaceAndWakesItsReaders() throws {
+        final class Woken: @unchecked Sendable { var count = 0 }
+        let session = makeSeededSession().session
+        let previous = try #require(session.leftOverlay)
+        let replacement = PaneOverlay(command: previous.command, cwd: previous.cwd)
+        try #require(replacement == previous)
+        let woken = Woken()
+        withObservationTracking { _ = session.leftOverlay } onChange: { woken.count += 1 }
+
+        session.leftOverlay = replacement
+
+        #expect(woken.count == 1)
+        #expect(session.leftOverlay?.mountID == replacement.mountID)
+        #expect(session.leftOverlaySurface == nil)
+    }
+
     @Test func swappedPaneIdentitiesStayPairedThroughHiddenSplitRestore() throws {
         let fixture = makeSeededSession()
+        let (left, right) = (fixture.session.paneIdentity, fixture.session.splitPaneIdentity)
 
         #expect(fixture.store.swapPanes(fixture.session.id) == nil)
         let persisted = fixture.store.snapshot().workspaces[0].sessions[0]
@@ -124,8 +220,8 @@ struct AppStorePaneSwapTests {
 
         #expect(!restored.isSplit)
         #expect(restored.hasSplit)
-        #expect(restored.paneIdentity == UUID(uuidString: "22222222-2222-2222-2222-222222222222"))
-        #expect(restored.splitPaneIdentity == UUID(uuidString: "11111111-1111-1111-1111-111111111111"))
+        #expect(restored.paneIdentity == right)
+        #expect(restored.splitPaneIdentity == left)
         #expect(restored.initialCommand == "right command")
         #expect(restored.commandWait)
         #expect(restored.splitInitialCommand == "left command")
@@ -147,6 +243,209 @@ struct AppStorePaneSwapTests {
         #expect(session.paneRole(forToken: split.uuidString) == .left)
         #expect(store.swapPanes(session.id) == nil)
         #expect(session.paneIdentity == primary)
+    }
+
+    @Test func swappingTwiceReturnsBothTerminalsWithTheirState() throws {
+        let fixture = makeSeededSession()
+        let session = fixture.session
+        let primary = session.terminal
+        let split = try #require(session.splitTerminal)
+        let revision = session.primarySurfaceHostRevision
+
+        #expect(fixture.store.swapPanes(session.id) == nil)
+        #expect(session.terminal === split)
+        #expect(session.splitTerminal === primary)
+        #expect(session.initialCwd == "/initial-left")
+
+        #expect(fixture.store.swapPanes(session.id) == nil)
+        #expect(session.terminal === primary)
+        #expect(session.splitTerminal === split)
+        #expect(session.surface === fixture.primary)
+        #expect(session.splitSurface === fixture.split)
+        #expect(session.currentCwd == "/live-left")
+        #expect(session.splitCwd == "/live-right")
+        #expect(session.pendingRestoreCommand == "left pending restore")
+        #expect(session.savedForegroundCommand(of: .right) == ["right", "foreground"])
+        #expect(session.primarySurfaceHostRevision == revision + 2)
+        #expect(fixture.primary.assignedRoles == [.split, .primary])
+    }
+
+    @Test func closingThePrimaryAfterASwapKeepsExactlyTheOtherTerminal() {
+        let fixture = makeSeededSession()
+        let session = fixture.session
+        let survivor = session.terminal
+        let identity = session.paneIdentity
+        #expect(fixture.store.swapPanes(session.id) == nil)
+
+        #expect(fixture.store.closePrimaryPane(session.id) == .promoted)
+
+        #expect(session.terminal === survivor)
+        #expect(session.splitTerminal == nil)
+        #expect(session.paneIdentity == identity)
+        #expect(session.surface === fixture.primary)
+        #expect(fixture.primary.teardownCount == 0)
+        #expect(fixture.primary.promotedCount == 1)
+        #expect(fixture.split.teardownCount == 1)
+        #expect(session.currentCwd == "/live-left")
+        #expect(session.initialCwd == "/initial-left")
+    }
+
+    @Test func aSplitOpenedAfterACloseInheritsNothing() throws {
+        let fixture = makeSeededSession()
+        let session = fixture.session
+        let primary = session.terminal
+        let closedIdentity = session.splitPaneIdentity
+        weak let closed = session.splitTerminal
+
+        fixture.store.closeSplit(session.id)
+        #expect(closed == nil)
+        #expect(session.splitPaneIdentity == nil)
+        fixture.store.toggleSplit(session.id)
+
+        #expect(session.terminal === primary)
+        #expect(session.surface === fixture.primary)
+        let identity = try #require(session.splitPaneIdentity)
+        #expect(identity != closedIdentity)
+        #expect(session.splitSurface == nil)
+        #expect(session.splitCwd == nil)
+        #expect(session.initialSplitCwd == nil)
+    }
+
+    @Test func aRefusedSwapLeavesBothTerminalsInPlace() throws {
+        final class FixedSurface: TerminalSurface {
+            let isRealized = true
+            let paneToken = "fixed"
+            func teardown() {}
+            func promoteToPrimaryPane() {}
+        }
+        let fixture = makeSeededSession()
+        let session = fixture.session
+        let primary = session.terminal
+        let split = try #require(session.splitTerminal)
+
+        for (surface, refusal) in [(nil, SwapRefusal.slotNotRealized), (FixedSurface(), .roleNotMutable)] as [(FixedSurface?, SwapRefusal)] {
+            session.splitSurface = surface
+            #expect(fixture.store.swapPanes(session.id) == refusal)
+            #expect(session.terminal === primary)
+            #expect(session.splitTerminal === split)
+            #expect(session.currentCwd == "/live-left")
+            #expect(session.splitCwd == "/live-right")
+            #expect(!session.splitFocused)
+        }
+        #expect(fixture.primary.assignedRoles.isEmpty)
+    }
+
+    @Test func aTerminalCreatedBeforeItsSplitShowsKeepsItsIDAndLaunchToPromotion() throws {
+        let store = makeStore()
+        let session = try #require(store.addSession(toWorkspace: store.addWorkspace(name: "work").id, cwd: "/a"))
+        let (primary, split) = (session.paneIdentity, UUID())
+        session.createSplitTerminal(id: split, initialCwd: "/split", initialCommand: "lazygit", commandWait: true)
+        let block = try #require(session.splitTerminal)
+        #expect(block.id == split)
+        #expect(!session.hasSplit)
+        #expect(store.swapPanes(session.id) == .noSplit)
+
+        store.setSplitVisibility(session.id, shown: true)
+        #expect(session.splitPaneIdentity == split)
+        @MainActor final class Seen { var identity: UUID? }
+        let seen = Seen()
+        withObservationTracking { _ = session.splitTitle } onChange: {
+            MainActor.assumeIsolated { seen.identity = session.paneIdentity }
+        }
+        #expect(store.swapPanes(session.id, allowingUnrealized: true) == nil)
+        #expect(seen.identity == split)
+        #expect(session.terminal === block)
+        #expect(session.paneIdentity == split)
+        #expect(session.currentCwd == "/split")
+        #expect(session.initialCommand == "lazygit")
+        #expect(session.commandWait)
+        #expect(session.splitPaneIdentity == primary)
+
+        store.promoteSplit(session)
+        #expect(session.paneIdentity == primary)
+        #expect(session.initialCommand == nil)
+        #expect(session.splitTerminal == nil)
+    }
+
+    @Test func aLaunchCommandSetBeforeTheSplitShowsReachesItsTerminal() throws {
+        let store = makeStore()
+        let session = try #require(store.addSession(toWorkspace: store.addWorkspace(name: "work").id, cwd: "/a"))
+
+        session.splitInitialCommand = "ssh split-host"
+        session.splitCommandWait = true
+        let identity = try #require(session.splitPaneIdentity)
+        #expect(!session.hasSplit)
+        #expect(!session.isSplit)
+
+        store.setSplitVisibility(session.id, shown: true)
+
+        #expect(session.splitPaneIdentity == identity)
+        #expect(session.splitInitialCommand == "ssh split-host")
+        #expect(session.splitCommandWait)
+    }
+
+    @Test(arguments: [true, false]) func tokensFollowTheirTerminalsUntilEitherPaneCloses(closesLeft: Bool) throws {
+        final class Events: @unchecked Sendable { var visibility: [String?] = [] }
+        let events = Events()
+        let store = makeStore { if $0.kind == .paneSplit { events.visibility.append($0.payload.status) } }
+        let session = try #require(store.addSession(toWorkspace: store.addWorkspace(name: "work").id, cwd: "/a"))
+        let primary = session.paneIdentity
+        session.surface = SpySurface(paneToken: primary.uuidString)
+        func panes() -> [String?] {
+            let node = store.controlTree().workspaces.flatMap(\.sessions).first { $0.id == session.id.uuidString }
+            return ["left", "right"].map { kind in node?.surfaces?.first { $0.kind == kind }?.paneID }
+        }
+        store.setSplitVisibility(session.id, shown: true)
+        let split = try #require(session.splitPaneIdentity)
+        session.splitSurface = SpySurface(paneToken: split.uuidString)
+
+        store.setSplitVisibility(session.id, shown: false)
+        #expect(panes() == [primary.uuidString, split.uuidString])
+        #expect(session.paneRole(forToken: primary.uuidString) == .left)
+        #expect(session.paneRole(forToken: split.uuidString) == .right)
+
+        store.setSplitVisibility(session.id, shown: true)
+        #expect(store.swapPanes(session.id) == nil)
+        #expect(panes() == [split.uuidString, primary.uuidString])
+        #expect(session.paneRole(forToken: split.uuidString) == .left)
+        #expect(session.paneRole(forToken: primary.uuidString) == .right)
+
+        let (survivor, closed) = closesLeft ? (primary, split) : (split, primary)
+        #expect(store.closePane(session.id, identity: closed))
+        #expect(panes() == [survivor.uuidString, nil])
+        #expect(session.paneRole(forToken: survivor.uuidString) == .left)
+        #expect(session.paneAddress(token: closed.uuidString, pane: nil) == .unknownToken(closed.uuidString))
+        #expect(events.visibility == ["shown", "hidden", "shown", "hidden"])
+    }
+
+    @Test func aPreparedSplitIsNotSaved() throws {
+        let store = makeStore()
+        let session = try #require(store.addSession(toWorkspace: store.addWorkspace(name: "work").id, cwd: "/a"))
+        session.splitInitialCommand = "lazygit"
+
+        let saved = try #require(store.snapshot().workspaces.flatMap(\.sessions).first { $0.id == session.id })
+        #expect(saved.splitInitialCommand == nil)
+    }
+
+    @Test func aLateReportOrAClearedValueCreatesNoSplit() {
+        let session = Session(initialCwd: "/a")
+
+        session.splitCwd = "/gone"
+        session.splitTitle = "gone"
+        session.splitInitialCommand = nil
+        session.splitCommandWait = false
+
+        #expect(session.splitTerminal == nil)
+        #expect(session.splitCwd == nil)
+    }
+
+    @Test func declaringASplitGivesItOneLastingID() throws {
+        let session = Session(initialCwd: "/a")
+        session.hasSplit = true
+        let id = try #require(session.splitPaneIdentity)
+        session.hasSplit = true
+        #expect(session.splitPaneIdentity == id)
+        #expect(id != session.paneIdentity)
     }
 
     // ownership was once a value comparison, which a swap's rewrite of the pane tag defeated

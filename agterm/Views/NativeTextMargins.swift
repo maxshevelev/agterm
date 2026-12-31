@@ -78,7 +78,7 @@ final class NativeTextHeader: NSView {
 }
 
 /// NativeTextGutter numbers the visible file lines at each line's first row, so a wrapped line's other rows stay blank. In a
-/// review it also shows a plus beside the current line and a pencil beside one something is written on; a click writes there.
+/// review it also shows a plus beside the current line and a bubble beside one something is written on; a click writes there.
 final class NativeTextGutter: NSView {
     weak var page: NativeTextView?
     private(set) var thickness: CGFloat = 0
@@ -86,6 +86,8 @@ final class NativeTextGutter: NSView {
     private var columns: (old: CGFloat, new: CGFloat) = (0, 0)
     // the change whose sign is under the pointer
     private var hot: ClosedRange<Int>? { didSet { if hot != oldValue { needsDisplay = true } } }
+
+    private var painted = false
 
     override var isFlipped: Bool { true }
 
@@ -116,17 +118,22 @@ final class NativeTextGutter: NSView {
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
     }
 
-    override func resetCursorRects() {
-        if page?.takesNotes == true { addCursorRect(bounds, cursor: .pointingHand) }
-    }
+    override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
 
     override func mouseMoved(with event: NSEvent) {
+        painted = isOnTop(at: event.locationInWindow)
+        guard painted else { return hot = nil }
         let line = line(at: event)
+        setPointer(line != nil || strip(at: event) != nil ? .pointingHand : .arrow)
         hot = line.flatMap { line in isOnSign(event, line) ? page?.bands.first { $0.rows.contains(line) }?.rows : nil }
         if let line { page?.body.onHover?(line) }
     }
 
-    override func mouseExited(with event: NSEvent) { hot = nil }
+    override func mouseExited(with event: NSEvent) {
+        hot = nil
+        if painted, page?.takesPointer == true { NSCursor.arrow.set() }
+        painted = false
+    }
 
     private func isOnSign(_ event: NSEvent, _ line: Int) -> Bool {
         guard let kind = page?.sides?(line)?.kind, kind != .context else { return false }
@@ -140,9 +147,13 @@ final class NativeTextGutter: NSView {
         page.body.onClick?()
         if let line = line(at: event) {
             if isOnSign(event, line) { page.body.onChange?(line) } else { page.body.onLine?(line) }
-        } else if let y = height(at: event), let strip = page.body.strip(at: NSPoint(x: 0, y: y)) {
+        } else if let strip = strip(at: event) {
             page.body.onStrip?(strip.line)
         }
+    }
+
+    private func strip(at event: NSEvent) -> NativeReviewLayout.Strip? {
+        height(at: event).flatMap { page?.body.strip(at: NSPoint(x: 0, y: $0)) }
     }
 
     private func line(at event: NSEvent) -> Int? {
@@ -271,13 +282,13 @@ final class NativeTextGutter: NSView {
 
     private func drawIcon(_ line: Int, _ page: NativeTextView, x: CGFloat, middle: CGFloat) {
         let theme = page.theme, scale = theme.scale
-        guard page.cursor?.lowerBound == line || page.pencils[line] != nil else { return }
+        guard page.cursor?.lowerBound == line || page.noted[line] != nil else { return }
         let side = 16 * scale
         let box = NSRect(x: x, y: middle - side / 2, width: side, height: side)
-        (page.pencils[line] ?? theme.accentColor).setFill()
+        (page.noted[line] ?? theme.accentColor).setFill()
         NSBezierPath(roundedRect: box, xRadius: 3 * scale, yRadius: 3 * scale).fill()
         let look = NSImage.SymbolConfiguration(pointSize: 10 * scale, weight: .bold).applying(.init(paletteColors: [theme.backgroundColor]))
-        guard let icon = NSImage(systemSymbolName: page.pencils[line] == nil ? "plus" : "pencil", accessibilityDescription: nil)?
+        guard let icon = NSImage(systemSymbolName: page.noted[line] == nil ? "plus" : "text.bubble", accessibilityDescription: nil)?
             .withSymbolConfiguration(look) else { return }
         icon.draw(in: NSRect(x: box.midX - icon.size.width / 2, y: box.midY - icon.size.height / 2, width: icon.size.width, height: icon.size.height),
                   from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)

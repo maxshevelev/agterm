@@ -45,7 +45,7 @@ extension AppStore {
     /// realized program, a HUD and a terminal held at its exit prompt have none, nor does a structural identity
     /// whose shell is gone.
     func progressWriteToken(of session: Session, slot: TerminalZoomSurface) -> String? {
-        if slot == .overlay, !session.programOverlayActive { return nil }
+        if slot == .overlay, !session.programOverlayActive || session.sessionPanel != nil { return nil }
         if let surface = slot.surface(in: session), surface.isRealized, !surface.progressToken.isEmpty {
             // a held exit already cleared its report, and a later write would put the bar back over a dead program
             return surface.childExitHeld ? nil : surface.progressToken
@@ -53,8 +53,8 @@ extension AppStore {
         let pane: CommandContext.Pane
         let identity: UUID?
         switch slot {
-        case .primary: (pane, identity) = (.left, session.paneIdentity)
-        case .split: (pane, identity) = (.right, session.splitPaneIdentity)
+        case .primary: (pane, identity) = (.left, session.terminalIdentity)
+        case .split: (pane, identity) = (.right, session.openSplitIdentity)
         case .scratch: (pane, identity) = (.scratch, session.localScratchIdentity)
         case .overlay, .overlayLeft, .overlayRight: return nil
         }
@@ -160,7 +160,7 @@ extension Session {
             // a full session page hides the scratch along with the panes
             return scratchActive && !fullOverlayVisible ? .scratch : pane
         }
-        if programOverlayVisible { return .overlay }
+        if programOverlayVisible, sessionPanel == nil { return .overlay }
         if scratchActive { return .scratch }
         if let overlay = focusedOverlayPane { return overlay == .right ? .overlayRight : .overlayLeft }
         return pane
@@ -172,8 +172,8 @@ extension Session {
     func progressToken(of slot: TerminalZoomSurface) -> String? {
         if let surface = slot.surface(in: self) { return surface.progressToken }
         switch slot {
-        case .primary: return paneIdentity.uuidString
-        case .split: return splitPaneIdentity?.uuidString
+        case .primary: return terminalIdentity?.uuidString
+        case .split: return openSplitIdentity?.uuidString
         case .scratch: return scratchClientIdentity?.uuidString
         case .overlay, .overlayLeft, .overlayRight: return nil
         }

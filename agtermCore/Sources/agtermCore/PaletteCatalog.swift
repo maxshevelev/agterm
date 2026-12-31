@@ -37,6 +37,11 @@ public struct ActionContext: Sendable, Equatable {
     public let canGoForward: Bool
     public let activeSessionHasSplit: Bool
     public let activeSplitAxis: SplitAxis?
+    /// activePanel is the session panel on top of the frontmost window, whose panes the focus commands then move between.
+    public let activePanel: SessionPanel?
+    /// quickTerminalHasKey says the quick terminal takes the keys, so a pane command would act on a window behind it.
+    public let quickTerminalHasKey: Bool
+    public var focusAxis: SplitAxis? { activePanel?.axis ?? activeSplitAxis }
     public let hasPendingClose: Bool
     public let hasRecentClosed: Bool
     /// Whether the frontmost window has an active session at all.
@@ -133,7 +138,11 @@ public struct ActionContext: Sendable, Equatable {
                 activeWorkspaceIsRoot: Bool = false,
                 hasRootWorkspace: Bool = false,
                 hasSnoozed: Bool = false,
-                hasNavigableSessions: Bool = false) {
+                hasNavigableSessions: Bool = false,
+                activePanel: SessionPanel? = nil,
+                quickTerminalHasKey: Bool = false) {
+        self.activePanel = activePanel
+        self.quickTerminalHasKey = quickTerminalHasKey
         self.hasSnoozed = hasSnoozed
         self.hasNavigableSessions = hasNavigableSessions
         self.activeSessionIsPage = activeSessionIsPage
@@ -194,7 +203,9 @@ extension Action {
     /// diverge. Relevance, then the modal cover, then the presence terms.
     public func isEnabled(in context: ActionContext) -> Bool {
         guard isVisible(in: context), !isCoveredByModal(context) else { return false }
-        if context.activeSessionIsPage, Self.terminalOnly.contains(self) { return false }
+        // a zoomed panel can belong to another session than the selected page
+        let focusesPanel = context.activePanel != nil && (self == .focusLeftPane || self == .focusRightPane)
+        if context.activeSessionIsPage, !focusesPanel, Self.terminalOnly.contains(self) { return false }
         if context.remoteWindow, Self.localOnly.contains(self) { return false }
         if context.remoteWindow, !context.remoteConnected, Self.sentToServer.contains(self) { return false }
         if context.otherWindowHasKey, Self.awaitsTyping.contains(self) { return false }
@@ -214,8 +225,8 @@ extension Action {
             return context.hasActiveSession || context.hasNavigableSessions || context.attentionNavigationAcrossWindows
         case .newCompanion, .duplicateCompanion:
             return context.hasActiveSession
-        case .editKeymap, .editHooks, .editGhosttyConfig, .editRemotes:
-            // the editor opens as an overlay over the active session, so a window with none has nowhere to show it
+        case .editKeymap, .editHooks, .editGhosttyConfig, .editRemotes, .openFiles:
+            // the editor or the folder opens as an overlay over the active session, so a window with none has nowhere to show it
             return context.hasActiveSession
         case .convertCompanion:
             // a remote row is converted where it runs: by its server or by the host it was attached from
@@ -271,7 +282,7 @@ extension Action {
     // terminal zoom stays: it exits a zoom of another session's terminal, and entering one over a page finds none
     private static let terminalOnly: Set<Action> = [
         .toggleSplit, .toggleHorizontalSplit, .closeSplit, .swapPanes, .toggleScratch,
-        .focusLeftPane, .focusRightPane, .duplicateCompanion,
+        .focusLeftPane, .focusRightPane, .duplicateCompanion, .openFiles,
         .editKeymap, .editHooks, .editGhosttyConfig, .editRemotes,
     ]
 
@@ -293,6 +304,9 @@ extension Action {
             return context.terminalZoomActive || context.pickerActive
         case .swapPanes:
             return context.pickerActive
+        case .focusLeftPane, .focusRightPane:
+            if context.quickTerminalHasKey { return true }
+            return context.activePanel == nil ? context.modalActive : context.dashboardOpen || context.pickerActive
         default:
             return context.modalActive
         }
@@ -328,7 +342,10 @@ extension Action {
         case .previousWorkspace, .nextWorkspace:
             // ordinary tree only, narrower than the row gate above: `AppStore.canStepWorkspaces` owns why.
             return context.sidebarShowsWorkspaceTree
-        case .focusLeftPane, .focusRightPane, .closeSplit:
+        case .focusLeftPane, .focusRightPane:
+            if let panel = context.activePanel { return panel.panes.count > 1 }
+            return context.activeSessionHasSplit
+        case .closeSplit:
             // `hasSplit`, not `isSplit`: a hidden pane is alive and still reported, the state Close Split
             // exists for.
             return context.activeSessionHasSplit
@@ -389,6 +406,7 @@ extension Action {
         case .toggleScratch: return "Toggle Scratch"
         case .toggleOverlay: return "Toggle Overlays"
         case .reloadPage: return "Reload Page"
+        case .openFiles: return "Files"
         case .toggleTerminalZoom: return "Toggle Terminal Zoom"
         case .toggleSidebar: return "Toggle Sidebar"
         case .toggleFlag: return context.activeSessionFlagged ? "Unflag Session" : "Flag Session"
@@ -424,8 +442,8 @@ extension Action {
         case .expandWorkspaces: return "Expand Workspaces"
         case .collapseWorkspaces: return "Collapse Workspaces"
         case .toggleWorkspaceCollapse: return context.activeWorkspaceCollapsed ? "Expand Workspace" : "Collapse Workspace"
-        case .focusLeftPane: return context.activeSplitAxis == .topBottom ? "Focus Top Pane" : "Focus Left Pane"
-        case .focusRightPane: return context.activeSplitAxis == .topBottom ? "Focus Bottom Pane" : "Focus Right Pane"
+        case .focusLeftPane: return context.focusAxis == .topBottom ? "Focus Top Pane" : "Focus Left Pane"
+        case .focusRightPane: return context.focusAxis == .topBottom ? "Focus Bottom Pane" : "Focus Right Pane"
         case .snooze1h, .snooze4h, .snooze8h, .snooze1d, .snooze2d, .snooze1w:
             return "Snooze for \(SessionSnooze.presetTitle(snoozePreset ?? ""))"
         case .goToSnoozed: return "Go to Snoozed…"

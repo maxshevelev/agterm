@@ -176,8 +176,8 @@ extension AppStore {
     /// reports; a pane with no origin twin claims nothing.
     public func originLeads(of session: Session) -> Set<UUID> {
         guard let binding = session.remotePresentation?.binding else { return [] }
-        let panes = [session.paneIdentity] + [session.splitPaneIdentity].compactMap { $0 }
-        return Set(panes.filter { ZmxLeadBook.shared.role(pane: $0) == .leader }.compactMap { binding.remotePane(forLocal: $0) })
+        let panes = [session.terminalIdentity, session.splitPaneIdentity].compactMap { $0 }
+        return Set(panes.filter(ZmxLeadBook.shared.leadsHere).compactMap { binding.remotePane(forLocal: $0) })
     }
 
     /// originPanes maps `panes` of `session` to the origin's panes; a pane with no origin twin maps to nothing.
@@ -249,7 +249,7 @@ extension AppStore {
     private func originPane(of pane: StatusPane, in session: Session) -> PresentationPane? {
         switch pane {
         case .scratch: return session.scratchDaemon != nil ? .scratch : nil
-        case .left: return session.remotePresentation?.binding.remotePane(forLocal: session.paneIdentity).map { .identity($0) }
+        case .left: return session.terminalIdentity.flatMap { session.remotePresentation?.binding.remotePane(forLocal: $0) }.map { .identity($0) }
         case .right: return session.splitPaneIdentity.flatMap { session.remotePresentation?.binding.remotePane(forLocal: $0) }.map { .identity($0) }
         }
     }
@@ -337,11 +337,11 @@ extension AppStore {
         session.setOverlayReplica(replica, pane: pane)
     }
 
-    /// The stream left `connected`: a held surface closes now, and a running one keeps its program and
-    /// closes when its ssh ends, since no later stream adopts it.
+    /// `session`'s stream was lost: a held surface and a panel close now; a running program's surface closes when its ssh
+    /// ends, since no later stream adopts it.
     private func orphanReplicaOverlays(of session: Session) {
         for var slot in session.overlayReplicas {
-            if slot.replica.ended {
+            if slot.replica.ended || (slot.pane == nil && session.sessionPanel != nil) {
                 closeReplicaOverlay(slot.replica.job, forSession: session.id)
                 continue
             }
@@ -426,7 +426,7 @@ extension AppStore {
     /// remotelyPresented is the `tree` read-back of whether `pane`, a primary or split pane of `session`, hands its
     /// next work to an attached Mac; nil for any other pane and when it does not.
     func remotelyPresented(_ session: Session, pane: UUID?) -> Bool? {
-        guard let pane, pane == session.paneIdentity || pane == session.splitPaneIdentity,
+        guard let pane, pane == session.terminalIdentity || pane == session.splitPaneIdentity,
               remoteRecipient(session, paneIdentity: pane, for: .overlay) != nil else { return nil }
         return true
     }

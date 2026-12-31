@@ -51,7 +51,7 @@ extension AppStore {
         guard let local = localPage(job, in: session), let source = Self.handedSource(local.overlay, imagePixels: local.overlay.imagePixels),
               hub.presenterShows(RemotePageNeeds(source: source, log: local.overlay.textLog != nil, accepts: local.overlay.acceptFiles), owner: owner)
         else { return nil }
-        let identity = local.pane.map { $0 == .right ? session.splitPaneIdentity : session.paneIdentity } ?? nil
+        let identity = local.pane.map { $0 == .right ? session.splitPaneIdentity : session.terminalIdentity } ?? nil
         var request = Self.pageRequest(local.overlay, source: source, token: token, backgroundColor: local.backgroundColor,
                                        pane: identity, sizePercent: local.sizePercent,
                                        points: presentablePoints(local.points, owner: owner))
@@ -231,6 +231,8 @@ extension AppStore {
         let shown = candidate.arriving?.page?.overlay ?? session.remoteOverlays.slot(job: job)?.page?.overlay
         if let review = shown?.source.reviewID, !ReviewRegistry.shared.readyToMove(review) { return nil }
         if var arriving = candidate.arriving {
+            // the user went on here after the offer
+            if shown?.source.folderRoot != nil, let local = localPage(job, in: session) { arriving.page?.overlay = local.overlay }
             guard takeLocalPage(job, in: session) else { return nil }
             arriving.page?.claimed = claimed
             session.remoteOverlays.reserve(arriving)
@@ -281,6 +283,8 @@ extension AppStore {
     /// viewer or a review that leaves the slot still open.
     @discardableResult
     func takeLocalPage(_ job: String, in session: Session) -> Bool {
+        // a page row's own page is the row
+        guard session.content == .terminal else { return false }
         if session.htmlOverlayActive, let overlay = session.htmlOverlay, overlay.id.uuidString == job {
             session.htmlOverlay = nil
             HtmlOverlayReleases.shared.moved(overlay)
@@ -288,11 +292,11 @@ extension AppStore {
             return true
         }
         guard let pane = OverlayPane.allCases.first(where: { session.paneOverlay($0)?.html?.id.uuidString == job }),
-              var slot = session.paneOverlay(pane), let overlay = slot.html else { return false }
-        slot.html = nil
-        session.setPaneOverlay(slot, pane: pane)
+              let overlay = session.paneOverlay(pane)?.html else { return false }
+        session.setPaneOverlay(nil, pane: pane)
         HtmlOverlayReleases.shared.moved(overlay)
-        releasePaneOverlay(pane, of: session)
+        placeWaitingReviews(of: session)
+        scheduleTreeChanged()
         return true
     }
 }
