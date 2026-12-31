@@ -15,7 +15,8 @@
 # Signing: AGTERM_FORK_SIGN_IDENTITY (a name or SHA-1 from `security find-identity -v -p codesigning`), else the
 # keychain's "Developer ID Application" identity, else the self-signed "agterm fork signing", else ad-hoc.
 # Developer ID signs with the hardened runtime and a timestamp, then notarizes and staples the app and the DMG
-# through the `notarytool` keychain profile AGTERM_FORK_NOTARY_PROFILE (default apps-notary).
+# with the login named by AGTERM_FORK_NOTARY_PROFILE and, optionally, AGTERM_FORK_NOTARY_KEYCHAIN. Neither has a
+# default here: set them in ~/.config/agterm-fork/release.env, which this script sources and which stays local.
 # A self-signed build has no hardened runtime: its library validation needs an Apple team id.
 # Any certificate gives a designated requirement of identifier + certificate, the same for every build, so macOS
 # privacy grants (Desktop, Downloads, …) survive an update and panes still running under the previous session
@@ -24,6 +25,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
 BUILD_DIR="$ROOT/build"
+LOCAL_ENV="$HOME/.config/agterm-fork/release.env"
+# shellcheck disable=SC1090
+[ ! -f "$LOCAL_ENV" ] || . "$LOCAL_ENV"
 
 VERSION="${1:-}"
 SUFFIX="${2:+-$2}"
@@ -49,7 +53,7 @@ fi
 if [ -z "$SIGN_ID" ]; then
   SIGN_ID="$(security find-identity -v -p codesigning | awk '/"agterm fork signing"/ {print $2; exit}')"
 fi
-NOTARY_PROFILE="${AGTERM_FORK_NOTARY_PROFILE:-apps-notary}"
+NOTARY_AUTH=()
 DEVELOPER_ID=0
 SIGN_FLAGS=()
 if [ -n "$SIGN_ID" ]; then
@@ -58,8 +62,12 @@ if [ -n "$SIGN_ID" ]; then
     DEVELOPER_ID=1
     SIGN_FLAGS=(--options runtime --timestamp)
     # fail before the build, not after it
-    xcrun notarytool history --keychain-profile "$NOTARY_PROFILE" >/dev/null ||
-      { echo "no notarytool profile '$NOTARY_PROFILE': run xcrun notarytool store-credentials $NOTARY_PROFILE" >&2; exit 1; }
+    [ -n "${AGTERM_FORK_NOTARY_PROFILE:-}" ] ||
+      { echo "AGTERM_FORK_NOTARY_PROFILE is not set; put it in $LOCAL_ENV" >&2; exit 1; }
+    NOTARY_AUTH=(--keychain-profile "$AGTERM_FORK_NOTARY_PROFILE")
+    [ -z "${AGTERM_FORK_NOTARY_KEYCHAIN:-}" ] || NOTARY_AUTH+=(--keychain "$AGTERM_FORK_NOTARY_KEYCHAIN")
+    xcrun notarytool history "${NOTARY_AUTH[@]}" >/dev/null ||
+      { echo "notarytool cannot use the login from $LOCAL_ENV; unlock the screen and retry before saving it again" >&2; exit 1; }
   fi
 else
   echo "==> WARNING: no signing identity, building AD-HOC: privacy grants will not survive updates"
@@ -68,12 +76,12 @@ fi
 notarize() {
   local path="$1" json status id
   echo "==> notarizing $(basename "$path")"
-  json="$(xcrun notarytool submit "$path" --keychain-profile "$NOTARY_PROFILE" --wait --output-format json)"
+  json="$(xcrun notarytool submit "$path" "${NOTARY_AUTH[@]}" --wait --output-format json)"
   status="$(printf '%s' "$json" | jq -r '.status')"
   id="$(printf '%s' "$json" | jq -r '.id')"
   if [ "$status" != "Accepted" ]; then
     echo "notarization failed: status=$status" >&2
-    xcrun notarytool log "$id" --keychain-profile "$NOTARY_PROFILE" || true
+    xcrun notarytool log "$id" "${NOTARY_AUTH[@]}" || true
     exit 1
   fi
 }
